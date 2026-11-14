@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QWidget,
@@ -88,6 +89,26 @@ class FakeAdb:
             ["adb", "-s", serial, command, *options, *apks]
         )
         return ""
+
+    def kill_server(self, on_line):
+        self.commands.append(["adb", "kill-server"])
+        on_line("ADB server stopped")
+        return "ADB server stopped"
+
+    def start_server(self, on_line):
+        self.commands.append(["adb", "start-server"])
+        on_line("ADB server started")
+        return "ADB server started"
+
+    def version(self, on_line):
+        self.commands.append(["adb", "version"])
+        on_line("Android Debug Bridge version 1.0.41")
+        return "Android Debug Bridge version 1.0.41"
+
+    def server_status(self, on_line):
+        self.commands.append(["adb", "server-status"])
+        on_line("adb Anda belum mendukung server-status")
+        return "adb Anda belum mendukung server-status"
 
 
 class MissingAdb(FakeAdb):
@@ -580,6 +601,8 @@ def test_pages_expose_all_existing_actions_and_settings(qtbot, qapp: QApplicatio
             "action-hardware",
             "action-battery",
             "action-reboot",
+            "action-reset-adb",
+            "action-adb-diagnostics",
         }),
         (1, {"action-install-apk", "action-list-apps", "action-uninstall-app"}),
         (
@@ -731,18 +754,75 @@ def test_pair_dialog_validates_host_port_and_password_code(qtbot) -> None:
 def test_system_action_cards_fit_compact_grid(qtbot, qapp: QApplication) -> None:
     window = build_window(qapp)
     qtbot.addWidget(window)
-    window.resize(1280, 720)
+    window.resize(1920, 1080)
     window.show()
     qtbot.wait(50)
 
     system_page = window.page_stack.widget(0)
     cards = system_page.findChildren(QFrame, "actionCard")
     scroll = system_page.findChild(QScrollArea, "actionPageScroll")
-    assert len(cards) == 5
+    assert len(cards) == 7
     assert scroll is not None
     assert all(card.maximumHeight() <= 96 for card in cards)
     assert system_page._columns == 2
     assert scroll.verticalScrollBar().maximum() == 0
+
+
+def test_reset_adb_requires_confirmation_and_is_disabled_while_busy(
+    qtbot,
+    qapp: QApplication,
+    monkeypatch,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    window.show()
+    system_page = window._system_page
+    button = system_page.reset_button
+    adb = window._viewmodel._adb_service
+    adb.commands.clear()
+
+    window._viewmodel.is_busy.value = True
+    assert not button.isEnabled()
+    window._viewmodel.is_busy.value = False
+    assert button.isEnabled()
+
+    monkeypatch.setattr(
+        "super_adb.ui.pages.system.QMessageBox.question",
+        lambda *args: QMessageBox.StandardButton.No,
+    )
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert adb.commands == []
+
+    monkeypatch.setattr(
+        "super_adb.ui.pages.system.QMessageBox.question",
+        lambda *args: QMessageBox.StandardButton.Yes,
+    )
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert adb.commands == [
+        ["adb", "kill-server"],
+        ["adb", "start-server"],
+        ["adb", "devices", "-l"],
+    ]
+
+
+def test_adb_diagnostics_card_writes_version_and_server_status_to_log(
+    qtbot,
+    qapp: QApplication,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    window.show()
+    adb = window._viewmodel._adb_service
+    adb.commands.clear()
+    button = window.findChild(QPushButton, "action-adb-diagnostics")
+    assert button is not None
+
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+
+    assert adb.commands == [["adb", "version"], ["adb", "server-status"]]
+    log = window._log_panel.output.toPlainText()
+    assert "Android Debug Bridge version 1.0.41" in log
+    assert "adb Anda belum mendukung server-status" in log
 
 
 def test_splitter_ratio_is_persisted(qtbot, qapp: QApplication, tmp_path) -> None:

@@ -202,7 +202,8 @@ class MainWindow(QMainWindow):
         splitter.setChildrenCollapsible(False)
         self._page_stack = QStackedWidget(splitter)
         self._page_stack.setObjectName("pageStack")
-        self._page_stack.addWidget(SystemPage(self._viewmodel, self._theme_manager))
+        self._system_page = SystemPage(self._viewmodel, self._theme_manager)
+        self._page_stack.addWidget(self._system_page)
         self._page_stack.addWidget(AppsPage(self._viewmodel, self._theme_manager))
         self._files_page = FilesPage(self._viewmodel, self._page_stack)
         self._page_stack.addWidget(self._files_page)
@@ -364,6 +365,7 @@ class MainWindow(QMainWindow):
         self._elapsed_timer.stop()
         self._device_chips.dispose()
         self._device_panel.dispose()
+        self._system_page.dispose()
         self._files_page.dispose()
         self._settings_page.dispose()
         for unsubscribe in self._unsubscribers:
