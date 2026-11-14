@@ -220,7 +220,11 @@ class MainWindow(QMainWindow):
         self._page_stack.addWidget(AppsPage(self._viewmodel, self._theme_manager))
         self._files_page = FilesPage(self._viewmodel, self._page_stack)
         self._page_stack.addWidget(self._files_page)
-        self._logcat_page = LogcatPage(self._logcat_viewmodel, self._theme_manager)
+        self._logcat_page = LogcatPage(
+            self._logcat_viewmodel,
+            self._theme_manager,
+            can_run_device_commands=self._viewmodel.can_run_device_commands,
+        )
         self._page_stack.addWidget(self._logcat_page)
         self._page_stack.addWidget(NetworkPage(self._viewmodel, self._theme_manager))
         self._settings_page = SettingsPage(
@@ -416,6 +420,7 @@ class MainWindow(QMainWindow):
         self._device_panel.dispose()
         self._system_page.dispose()
         self._files_page.dispose()
+        self._logcat_page.dispose()
         self._settings_page.dispose()
         for unsubscribe in self._unsubscribers:
             unsubscribe()
