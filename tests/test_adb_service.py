@@ -7,7 +7,13 @@ from unittest.mock import patch
 import pytest
 
 from super_adb.services.adb_service import SubprocessAdbService
-from super_adb.services.errors import AdbError, AdbNotFoundError, AdbTimeoutError
+from super_adb.services.cancel_token import CancelToken
+from super_adb.services.errors import (
+    AdbCancelledError,
+    AdbError,
+    AdbNotFoundError,
+    AdbTimeoutError,
+)
 
 
 class FakeProcess:
@@ -161,3 +167,141 @@ def test_hanging_command_timeout_terminates_and_kills_process(command: list[str]
             service.execute(command, lambda line: None)
 
     assert process.calls == ["terminate", "kill"]
+
+
+def test_service_methods_build_expected_global_and_device_commands() -> None:
+    service = SubprocessAdbService()
+    token = CancelToken()
+    with patch.object(service, "execute", return_value="ok") as execute:
+        service.pair("192.0.2.1:37000", "123456", lambda line: None)
+        assert execute.call_args.args[0] == [
+            "adb",
+            "pair",
+            "192.0.2.1:37000",
+            "123456",
+        ]
+        assert execute.call_args.kwargs["timeout"] == 30.0
+
+        service.push("serial-1", "C:\\files\\a.bin", "/sdcard/a.bin", lambda line: None, token)
+        assert execute.call_args.args[0] == [
+            "adb",
+            "-s",
+            "serial-1",
+            "push",
+            "C:\\files\\a.bin",
+            "/sdcard/a.bin",
+        ]
+        assert execute.call_args.kwargs["cancel_token"] is token
+
+        service.pull("serial-1", "/sdcard/a.bin", "C:\\files\\a.bin", lambda line: None, token)
+        assert execute.call_args.args[0] == [
+            "adb",
+            "-s",
+            "serial-1",
+            "pull",
+            "/sdcard/a.bin",
+            "C:\\files\\a.bin",
+        ]
+        service.install(
+            "serial-1",
+            ["base.apk", "split.apk"],
+            ["-r", "-g"],
+            lambda line: None,
+            token,
+        )
+        assert execute.call_args.args[0] == [
+            "adb",
+            "-s",
+            "serial-1",
+            "install-multiple",
+            "-r",
+            "-g",
+            "base.apk",
+            "split.apk",
+        ]
+        service.install("serial-1", ["base.apk"], ["-d"], lambda line: None, token)
+        assert execute.call_args.args[0] == [
+            "adb",
+            "-s",
+            "serial-1",
+            "install",
+            "-d",
+            "base.apk",
+        ]
+        service.kill_server(lambda line: None)
+        assert execute.call_args.args[0] == ["adb", "kill-server"]
+        service.start_server(lambda line: None)
+        assert execute.call_args.args[0] == ["adb", "start-server"]
+        assert execute.call_args.kwargs["timeout"] == 15.0
+        service.version(lambda line: None)
+        assert execute.call_args.args[0] == ["adb", "version"]
+
+
+def test_server_status_returns_clear_message_when_adb_does_not_support_it() -> None:
+    service = SubprocessAdbService()
+    lines: list[str] = []
+    with patch.object(
+        service,
+        "execute",
+        side_effect=AdbError("Perintah ADB gagal (kode 1): adb: unknown command server-status"),
+    ):
+        output = service.server_status(lines.append)
+
+    assert output == "adb Anda belum mendukung server-status"
+    assert lines == [output]
+
+
+def test_pair_timeout_redacts_code_and_stops_its_process() -> None:
+    process = BlockingProcess()
+    service = SubprocessAdbService()
+    with (
+        patch("super_adb.services.adb_service.shutil.which", return_value="adb"),
+        patch("super_adb.services.adb_service.subprocess.Popen", return_value=process),
+        patch("super_adb.services.adb_service.time.monotonic", side_effect=[0.0, 31.0]),
+    ):
+        with pytest.raises(AdbTimeoutError, match="30 detik") as error:
+            service.pair("192.0.2.1:37000", "123456", lambda line: None)
+
+    assert "123456" not in str(error.value)
+    assert "******" in str(error.value)
+    assert process.calls == ["terminate", "kill"]
+
+
+def test_cancellation_stops_only_the_process_with_its_token() -> None:
+    cancelled_process = BlockingProcess()
+    completed_process = FakeProcess("transfer complete\n")
+    service = SubprocessAdbService()
+    cancel_token = CancelToken()
+    other_token = CancelToken()
+    with (
+        patch("super_adb.services.adb_service.shutil.which", return_value="adb"),
+        patch(
+            "super_adb.services.adb_service.subprocess.Popen",
+            side_effect=[cancelled_process, completed_process],
+        ),
+        ThreadPoolExecutor(max_workers=2) as executor,
+    ):
+        cancelled = executor.submit(
+            service.push,
+            "serial-1",
+            "local",
+            "/remote",
+            lambda line: None,
+            cancel_token,
+        )
+        assert cancelled_process.started.wait(timeout=2)
+        completed = executor.submit(
+            service.pull,
+            "serial-2",
+            "/remote",
+            "local",
+            lambda line: None,
+            other_token,
+        )
+        assert completed.result(timeout=2) == "transfer complete"
+        cancel_token.cancel()
+        with pytest.raises(AdbCancelledError, match="dibatalkan"):
+            cancelled.result(timeout=2)
+
+    assert cancelled_process.calls == ["terminate", "kill"]
+    assert completed_process.returncode == 0
