@@ -1169,3 +1169,94 @@ def test_logcat_command_logged_to_terminal_without_stream_lines(
     assert "Sample log message 1" not in output_after_stream
     assert "Sample log message 2" not in output_after_stream
 
+
+def test_closing_window_while_logcat_streaming_stops_adb_without_error(
+    qtbot,
+    qapp: QApplication,
+) -> None:
+    from super_adb.services.logcat_service import LogcatService
+
+    class FakeHandle:
+        def __init__(self, on_end) -> None:
+            self.on_end = on_end
+            self.active = True
+
+        def stop(self) -> None:
+            if self.active:
+                self.active = False
+                self.on_end(-15, None)
+
+    class FakeLogcatService(LogcatService):
+        def __init__(self) -> None:
+            self.closed = False
+            self.handle = None
+
+        def start_stream(self, serial, on_batch, on_end):
+            self.handle = FakeHandle(on_end)
+            return self.handle
+
+        def dump(self, serial, count):
+            return []
+
+        def clear_buffer(self, serial):
+            pass
+
+        def close(self) -> None:
+            self.closed = True
+
+    fake_service = FakeLogcatService()
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    window.show()
+
+    window._viewmodel._update_devices([Device("serial-1", "device")])
+    window._logcat_viewmodel._service = fake_service
+    window._logcat_viewmodel.start()
+    assert window._logcat_viewmodel.running.value is True
+
+    # Closing window must stop logcat stream and close service without error
+    window.close()
+    assert window._logcat_viewmodel._closed is True
+    assert fake_service.closed is True
+
+
+def test_native_font_change_keeps_logcat_table_monospace(
+    qtbot,
+    qapp: QApplication,
+    tmp_path,
+) -> None:
+    if qapp.platformName() != "windows":
+        pytest.skip("Regresi font visual harus dijalankan pada Qt native Windows.")
+    if not all(QFontDatabase.hasFamily(family) for family in ("Segoe UI", "Comic Sans MS")):
+        pytest.skip("Diperlukan font Segoe UI dan Comic Sans MS.")
+
+    original_font = qapp.font()
+    store = JsonSettingsStore(tmp_path / "settings.json")
+    store.save(AppSettings(theme_mode="dark", font_family="Segoe UI"))
+    window = build_window(qapp, settings_store=store)
+    qtbot.addWidget(window)
+    window.resize(1280, 720)
+    window.show()
+    qtbot.wait(50)
+
+    window._set_page("logcat")
+    status_label = window._logcat_page.status_label
+    image_before = status_label.grab().toImage()
+
+    window._apply_font("Comic Sans MS")
+    qtbot.wait(100)
+
+    image_after = status_label.grab().toImage()
+
+    # Application label re-renders with Comic Sans MS
+    before_bytes = image_before.convertToFormat(QImage.Format.Format_ARGB32).bits().tobytes()
+    after_bytes = image_after.convertToFormat(QImage.Format.Format_ARGB32).bits().tobytes()
+    assert before_bytes != after_bytes
+
+    # Table retains monospace style in stylesheet
+    assert "Cascadia Mono" in qapp.styleSheet() and "Consolas" in qapp.styleSheet()
+
+    window.close()
+    qapp.setFont(original_font)
+
+

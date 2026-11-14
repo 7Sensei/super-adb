@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from PySide6.QtCore import Qt
@@ -306,3 +307,179 @@ def test_logcat_page_confirm_clear_device_buffer(
     )
     page._confirm_clear_device_buffer()
     assert vm.clear_device_buffer_called is True
+
+
+def test_logcat_page_filter_changes_visible_rows(
+    qtbot,
+    theme_manager: ThemeManager,
+) -> None:
+    from super_adb.services.logcat_service import LogcatService
+    from super_adb.viewmodels.logcat_viewmodel import LogcatViewModel
+
+    class SimpleLogcatService(LogcatService):
+        def start_stream(self, serial, on_batch, on_end):
+            return Mock()
+
+        def dump(self, serial, count):
+            return []
+
+        def clear_buffer(self, serial):
+            pass
+
+        def close(self):
+            pass
+
+    serial_obs = Observable("serial-1")
+    vm = LogcatViewModel(SimpleLogcatService(), serial_obs, ImmediateDispatcher())
+    page = LogcatPage(vm, theme_manager)
+    qtbot.addWidget(page)
+
+    sample_lines = [
+        "11-14 10:20:30.100  100  100 V Tag1: verbose line",
+        "11-14 10:20:30.200  100  100 D Tag1: debug line",
+        "11-14 10:20:30.300  100  100 I Tag2: info line",
+        "11-14 10:20:30.400  100  100 W Tag2: warning line",
+        "11-14 10:20:30.500  100  100 E Tag3: error line",
+    ]
+    vm._receive_batch(vm._generation, sample_lines)
+    page.flush()
+    assert page._model.rowCount() == 5
+
+    # Filter by minimum level W -> only W and E visible (2 rows)
+    page.level_combo.setCurrentText("W")
+    page.flush()
+    assert page._model.rowCount() == 2
+
+    # Filter by tag Tag3 -> only E visible (1 row)
+    page.tag_input.setText("Tag3")
+    page._apply_tag_filter()
+    page.flush()
+    assert page._model.rowCount() == 1
+
+
+def test_logcat_page_paused_stream_does_not_add_visible_rows(
+    qtbot,
+    theme_manager: ThemeManager,
+) -> None:
+    from super_adb.services.logcat_service import LogcatService
+    from super_adb.viewmodels.logcat_viewmodel import LogcatViewModel
+
+    class SimpleLogcatService(LogcatService):
+        def start_stream(self, serial, on_batch, on_end):
+            return Mock()
+
+        def dump(self, serial, count):
+            return []
+
+        def clear_buffer(self, serial):
+            pass
+
+        def close(self):
+            pass
+
+    serial_obs = Observable("serial-1")
+    vm = LogcatViewModel(SimpleLogcatService(), serial_obs, ImmediateDispatcher())
+    page = LogcatPage(vm, theme_manager)
+    qtbot.addWidget(page)
+
+    sample_lines = [
+        "11-14 10:20:30.100  100  100 I Tag1: first line",
+    ]
+    vm._receive_batch(vm._generation, sample_lines)
+    page.flush()
+    assert page._model.rowCount() == 1
+
+    # Pause stream
+    vm.toggle_pause()
+    assert vm.paused.value is True
+
+    # Incoming new lines while paused
+    new_lines = [
+        "11-14 10:20:30.200  100  100 I Tag1: second line",
+        "11-14 10:20:30.300  100  100 I Tag1: third line",
+    ]
+    vm._receive_batch(vm._generation, new_lines)
+    page.flush()
+
+    # Visible rows remain 1 while paused!
+    assert page._model.rowCount() == 1
+    assert vm.total_count.value == 3
+    assert vm.visible_count.value == 1
+
+    # Unpause -> all 3 rows become visible
+    vm.toggle_pause()
+    page.flush()
+    assert page._model.rowCount() == 3
+
+
+def test_logcat_page_scroll_bottom_button_restores_auto_scroll(
+    qtbot,
+    theme_manager: ThemeManager,
+) -> None:
+    vm = DummyLogcatViewModel()
+    page = LogcatPage(vm, theme_manager)
+    qtbot.addWidget(page)
+    page.resize(600, 300)
+    page.show()
+
+    entries = [make_sample_entry(i, "I", "Tag", f"Line {i}") for i in range(100)]
+    page._model.reset_entries(entries)
+    page._table.scrollToBottom()
+    qtbot.wait(20)
+
+    # Initially at bottom -> scroll_bottom_button is hidden
+    assert not page.scroll_bottom_button.isVisible()
+
+    # User scrolls to top
+    page._table.verticalScrollBar().setValue(0)
+    qtbot.wait(20)
+    assert not page._auto_scroll
+    assert page.scroll_bottom_button.isVisible()
+
+    # User clicks "Ke bawah" button
+    qtbot.mouseClick(page.scroll_bottom_button, Qt.MouseButton.LeftButton)
+    qtbot.wait(20)
+    assert page._auto_scroll
+    assert not page.scroll_bottom_button.isVisible()
+
+
+def test_synthetic_load_20k_lines_per_second(
+    qapp: QApplication,
+    theme_manager: ThemeManager,
+) -> None:
+    import time
+
+    vm = DummyLogcatViewModel()
+    vm.running.value = True
+    page = LogcatPage(vm, theme_manager)
+    page.show()
+
+    batch_1k = [
+        make_sample_entry(i, "I", "Benchmark", f"Message line {i}")
+        for i in range(1000)
+    ]
+
+    max_event_time = 0.0
+    start_time = time.perf_counter()
+
+    # 200 iterations * 1,000 lines = 200,000 lines (simulates 20,000 lines/sec over 10s)
+    for _ in range(200):
+        vm.total_count.value += 1000
+        vm.visible_count.value += 1000
+        vm.batch_appended.emit(batch_1k)
+
+        t0 = time.perf_counter()
+        qapp.processEvents()
+        duration = time.perf_counter() - t0
+        if duration > max_event_time:
+            max_event_time = duration
+
+    total_duration = time.perf_counter() - start_time
+    page.dispose()
+
+    # UI remains responsive (max event processing time well under 100ms)
+    assert max_event_time < 0.1
+    print(
+        f"\n[Load Test] 200.000 baris diproses dalam {total_duration:.3f}s. "
+        f"Event terlama: {max_event_time * 1000:.2f} ms"
+    )
