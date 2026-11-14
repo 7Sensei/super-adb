@@ -94,6 +94,12 @@ class FakeAdbService:
     def get_device_info(self, serial: str) -> DeviceInfo:
         return DeviceInfo(serial=serial, state="device")
 
+    def kill_server(self, on_line: Callable[[str], None]) -> str:
+        return self.execute(["adb", "kill-server"], on_line)
+
+    def start_server(self, on_line: Callable[[str], None]) -> str:
+        return self.execute(["adb", "start-server"], on_line)
+
     def close(self) -> None:
         pass
 

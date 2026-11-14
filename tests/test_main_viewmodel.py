@@ -337,12 +337,12 @@ def test_reset_adb_restarts_server_and_polls_devices() -> None:
 
     viewmodel.reset_adb()
 
-    assert service.commands == [
-        ["adb", "kill-server"],
-        ["adb", "start-server"],
-        ["adb", "devices"],
+    assert service.special_calls == [
+        ("kill-server", ()),
+        ("start-server", ()),
     ]
     assert lifecycle_events == ["reset"]
+    assert ["adb", "devices", "-l"] in service.commands
     assert viewmodel.selected_serial.value == "serial-1"
     assert viewmodel.is_busy.value is False
     assert viewmodel.status.value == "Selesai"
@@ -357,12 +357,10 @@ def test_reset_adb_is_rejected_while_another_operation_is_running() -> None:
 
     viewmodel.reset_adb()
 
-    assert service.commands == []
+    assert service.special_calls == []
     assert lifecycle_events == []
     assert viewmodel.is_busy.value is True
-    assert viewmodel.status.value == (
-        "Reset ADB tidak dapat dilakukan saat operasi lain sedang berjalan."
-    )
+    assert viewmodel.status.value == "ADB sedang menjalankan operasi lain."
 
 
 def test_reboot_emits_lifecycle_event_before_running_command() -> None:
@@ -606,19 +604,6 @@ def test_reset_adb_is_rejected_while_busy() -> None:
     assert viewmodel.is_busy.value is True
     assert service.special_calls == []
     assert viewmodel.status.value == "ADB sedang menjalankan operasi lain."
-
-
-def test_reset_adb_restarts_server_then_polls_devices() -> None:
-    service = FakeAdb(output="serial-1\tdevice")
-    viewmodel = make_viewmodel(service)
-
-    viewmodel.reset_adb()
-
-    assert service.special_calls == [
-        ("kill-server", ()),
-        ("start-server", ()),
-    ]
-    assert ["adb", "devices", "-l"] in service.commands
 
 
 def test_adb_diagnostics_call_version_and_server_status() -> None:
