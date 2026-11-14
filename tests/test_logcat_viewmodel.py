@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import Future
+from concurrent.futures import Executor, Future
 from pathlib import Path
 
 import pytest
@@ -19,14 +19,17 @@ class ImmediateDispatcher:
         callback()
 
 
-class SyncExecutor:
+class SyncExecutor(Executor):
     def submit(self, fn, /, *args, **kwargs) -> Future:
-        future = Future()
+        future: Future = Future()
         try:
             future.set_result(fn(*args, **kwargs))
         except Exception as error:
             future.set_exception(error)
         return future
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        pass
 
 
 class FakeStreamHandle:
