@@ -20,9 +20,12 @@ from PySide6.QtWidgets import (
 
 from super_adb.models.app_settings import ThemeMode
 from super_adb.models.device import Device
+from super_adb.models.log_entry import LogEntry
+from super_adb.services.logcat_service import SubprocessLogcatService
 from super_adb.ui.icons import load_icon
 from super_adb.ui.pages.apps import AppsPage
 from super_adb.ui.pages.files import FilesPage
+from super_adb.ui.pages.logcat import LogcatPage
 from super_adb.ui.pages.network import NetworkPage
 from super_adb.ui.pages.settings import SettingsPage
 from super_adb.ui.pages.system import SystemPage
@@ -34,6 +37,7 @@ from super_adb.ui.widgets.device_panel import DevicePanel
 from super_adb.ui.widgets.icon_rail import IconRail
 from super_adb.ui.widgets.log_panel import LogPanel
 from super_adb.ui.widgets.status_bar import StatusBar
+from super_adb.viewmodels.logcat_viewmodel import LogcatViewModel
 from super_adb.viewmodels.main_viewmodel import MainViewModel
 from super_adb.viewmodels.settings_viewmodel import SettingsViewModel
 
@@ -41,10 +45,11 @@ _PAGE_DETAILS = {
     "system": ("Sistem", "Informasi dan kontrol perangkat Android"),
     "apps": ("Aplikasi", "Kelola aplikasi yang terpasang pada perangkat"),
     "files": ("Berkas", "Kirim berkas ke perangkat atau ambil berkas dari perangkat"),
+    "logcat": ("Logcat", "Pantau log sistem Android secara langsung"),
     "network": ("Jaringan", "Hubungkan perangkat melalui ADB over TCP/IP"),
     "settings": ("Pengaturan", "Preferensi tampilan aplikasi"),
 }
-_PAGE_ORDER = ("system", "apps", "files", "network", "settings")
+_PAGE_ORDER = ("system", "apps", "files", "logcat", "network", "settings")
 
 
 class MainWindow(QMainWindow):
@@ -56,6 +61,7 @@ class MainWindow(QMainWindow):
         dispatcher: QtDispatcher,
         window_settings: QSettings | None = None,
         parent: QWidget | None = None,
+        logcat_viewmodel: LogcatViewModel | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Super-ADB")
@@ -70,9 +76,16 @@ class MainWindow(QMainWindow):
         self._settings_viewmodel = settings_viewmodel
         self._theme_manager = theme_manager
         self._dispatcher = dispatcher
+        self._logcat_viewmodel = logcat_viewmodel or LogcatViewModel(
+            SubprocessLogcatService(),
+            viewmodel.selected_serial,
+            dispatcher,
+            viewmodel.lifecycle_event,
+        )
         self._unsubscribers: list[Callable[[], None]] = []
         self._is_closing = False
         self._restore_splitter_on_show = True
+        self._pre_logcat_splitter_sizes: list[int] | None = None
         self._elapsed = QElapsedTimer()
 
         self._settings_viewmodel.bind_theme_applier(self._theme_manager.apply)
@@ -207,6 +220,8 @@ class MainWindow(QMainWindow):
         self._page_stack.addWidget(AppsPage(self._viewmodel, self._theme_manager))
         self._files_page = FilesPage(self._viewmodel, self._page_stack)
         self._page_stack.addWidget(self._files_page)
+        self._logcat_page = LogcatPage(self._logcat_viewmodel, self._theme_manager)
+        self._page_stack.addWidget(self._logcat_page)
         self._page_stack.addWidget(NetworkPage(self._viewmodel, self._theme_manager))
         self._settings_page = SettingsPage(
             self._settings_viewmodel,
@@ -240,6 +255,11 @@ class MainWindow(QMainWindow):
                 self._viewmodel.is_busy.subscribe(self._update_busy),
                 self._viewmodel.can_cancel.subscribe(self._status_bar.set_can_cancel),
                 self._viewmodel.log_line.connect(self._log_panel.append_entry),
+                self._logcat_viewmodel.command_log.connect(
+                    lambda message: self._log_panel.append_entry(
+                        LogEntry(kind="command", text=message)
+                    )
+                ),
             ]
         )
         self._update_device_count(self._viewmodel.devices.value)
@@ -257,12 +277,34 @@ class MainWindow(QMainWindow):
         clear_log.activated.connect(self._log_panel.clear)
 
     def _set_page(self, page: str) -> None:
+        previous_page = (
+            _PAGE_ORDER[self._page_stack.currentIndex()]
+            if hasattr(self, "_page_stack") and self._page_stack.count() == len(_PAGE_ORDER)
+            else None
+        )
         index = _PAGE_ORDER.index(page)
         self._page_stack.setCurrentIndex(index)
         self._icon_rail.set_current_page(page)
         title, description = _PAGE_DETAILS[page]
         self._page_title.setText(title)
         self._page_description.setText(description)
+
+        if page == "logcat" and previous_page != "logcat":
+            current_sizes = self._content_splitter.sizes()
+            if len(current_sizes) == 2 and current_sizes[1] > 0:
+                self._pre_logcat_splitter_sizes = current_sizes
+            self._content_splitter.setCollapsible(1, True)
+            total = (
+                sum(current_sizes)
+                if sum(current_sizes) > 0
+                else self._content_splitter.height()
+            )
+            self._content_splitter.setSizes([total, 0])
+        elif previous_page == "logcat" and page != "logcat":
+            if self._pre_logcat_splitter_sizes is not None:
+                self._content_splitter.setSizes(self._pre_logcat_splitter_sizes)
+                self._pre_logcat_splitter_sizes = None
+            self._content_splitter.setCollapsible(1, False)
 
     def _toggle_theme(self) -> None:
         mode: ThemeMode = (
@@ -357,9 +399,14 @@ class MainWindow(QMainWindow):
         self._is_closing = True
         if self._window_settings is not None:
             self._window_settings.setValue("window/geometry", self.saveGeometry())
+            sizes_to_save = (
+                self._pre_logcat_splitter_sizes
+                if self._pre_logcat_splitter_sizes is not None
+                else self._content_splitter.sizes()
+            )
             self._window_settings.setValue(
                 "window/content-splitter-sizes",
-                self._content_splitter.sizes(),
+                sizes_to_save,
             )
             self._window_settings.sync()
         self._poll_timer.stop()
@@ -373,6 +420,10 @@ class MainWindow(QMainWindow):
         for unsubscribe in self._unsubscribers:
             unsubscribe()
         self._unsubscribers.clear()
+        try:
+            self._logcat_viewmodel.close()
+        except Exception:
+            pass
         try:
             self._viewmodel.close()
         finally:

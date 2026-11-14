@@ -190,7 +190,7 @@ def test_theme_changes_stay_synchronized_and_persist(
     store.save(AppSettings(theme_mode=initial_mode, font_family="Poppins"))
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
-    settings_page = window.page_stack.widget(4)
+    settings_page = window.page_stack.widget(5)
 
     def assert_theme(mode: str) -> None:
         tokens = window._theme_manager.tokens
@@ -220,7 +220,7 @@ def test_system_theme_change_keeps_system_mode_selected_and_persisted(
     store.save(AppSettings(theme_mode="dark", font_family="Poppins"))
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
-    settings_page = window.page_stack.widget(4)
+    settings_page = window.page_stack.widget(5)
     settings_page.theme_selector.setCurrentIndex(
         settings_page.theme_selector.findData("system")
     )
@@ -277,7 +277,7 @@ def test_selecting_font_only_changes_preview_until_applied(
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
     window.show()
-    settings_page = window.page_stack.widget(4)
+    settings_page = window.page_stack.widget(5)
     assert settings_page.font_list.minimumHeight() >= 240
     assert settings_page._fonts == sorted(settings_page._fonts, key=str.casefold)
     assert len({family.casefold() for family in settings_page._fonts}) == len(
@@ -339,7 +339,7 @@ def test_restore_default_font_applies_and_saves_default(
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
     qapp.setFont(QFont("Arial"))
-    settings_page = window.page_stack.widget(4)
+    settings_page = window.page_stack.widget(5)
 
     QTest.mouseClick(settings_page.default_font_button, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(
@@ -367,7 +367,7 @@ def test_font_application_sequence_is_deterministic(
     store.save(AppSettings(theme_mode="dark", font_family="Segoe UI"))
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
-    page = window.page_stack.widget(4)
+    page = window.page_stack.widget(5)
 
     for family in sequence:
         page.font_list.setCurrentItem(page._font_items[family])
@@ -397,7 +397,7 @@ def test_failed_font_application_keeps_previous_font_and_setting(
     store.save(AppSettings(theme_mode="dark", font_family="Arial"))
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
-    page = window.page_stack.widget(4)
+    page = window.page_stack.widget(5)
     requested = next(
         family for family in page._fonts if family != "Arial"
     )
@@ -424,7 +424,7 @@ def test_font_buttons_are_right_aligned_primary_and_width_stable(
     store = JsonSettingsStore(tmp_path / "settings.json")
     store.save(AppSettings(theme_mode="dark", font_family="Arial"))
     window = build_window(qapp, settings_store=store)
-    page = window.page_stack.widget(4)
+    page = window.page_stack.widget(5)
     button_layout = page.apply_font_button.parentWidget().layout()
     initial_width = page.apply_font_button.width()
 
@@ -550,7 +550,7 @@ def test_unavailable_saved_font_uses_fallback_without_overwriting_store(
     store.save(AppSettings(theme_mode="dark", font_family=saved_family))
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
-    settings_page = window.page_stack.widget(4)
+    settings_page = window.page_stack.widget(5)
 
     assert window._theme_manager.font_family == "Segoe UI"
     assert settings_page.current_font.text() == (
@@ -569,7 +569,7 @@ def test_main_window_builds_shell_and_navigation(qtbot, qapp: QApplication) -> N
 
     assert window.minimumWidth() == 1000
     assert window.minimumHeight() == 650
-    assert window.page_stack.count() == 5
+    assert window.page_stack.count() == 6
     assert window.page_stack.currentIndex() == 0
 
     window.activateWindow()
@@ -581,8 +581,9 @@ def test_main_window_builds_shell_and_navigation(qtbot, qapp: QApplication) -> N
 
     for shortcut, page, index in (
         (3, "files", 2),
-        (4, "network", 3),
-        (5, "settings", 4),
+        (4, "logcat", 3),
+        (5, "network", 4),
+        (6, "settings", 5),
         (1, "system", 0),
     ):
         qtbot.keyClick(
@@ -618,7 +619,7 @@ def test_pages_expose_all_existing_actions_and_settings(qtbot, qapp: QApplicatio
         }),
         (1, {"action-install-apk", "action-list-apps", "action-uninstall-app"}),
         (
-            3,
+            4,
             {
                 "action-pair-wireless",
                 "action-enable-tcpip",
@@ -636,7 +637,7 @@ def test_pages_expose_all_existing_actions_and_settings(qtbot, qapp: QApplicatio
     assert files_page.findChild(QPushButton, "pushFiles") is not None
     assert files_page.findChild(QPushButton, "pullFiles") is not None
 
-    settings = window.page_stack.widget(4)
+    settings = window.page_stack.widget(5)
     theme_selector = settings.findChild(QComboBox, "themeSelector")
     assert theme_selector is not None
     theme_selector.setCurrentIndex(theme_selector.findData("light"))
@@ -1104,3 +1105,67 @@ def test_closing_window_stops_timers_dispatcher_service_and_executor(
     restored.show()
     qtbot.wait(20)
     assert restored.height() == window.height()
+
+
+def test_logcat_page_navigation_collapses_and_restores_log_panel_splitter(
+    qtbot,
+    qapp: QApplication,
+    tmp_path,
+) -> None:
+    window_settings = QSettings(str(tmp_path / "splitter.ini"), QSettings.Format.IniFormat)
+    window = build_window(qapp, window_settings)
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.wait(20)
+
+    initial_sizes = window._content_splitter.sizes()
+    assert len(initial_sizes) == 2
+    assert initial_sizes[1] > 0
+
+    window._set_page("logcat")
+    logcat_sizes = window._content_splitter.sizes()
+    assert logcat_sizes[1] == 0
+
+    window.close()
+    saved_sizes = window_settings.value("window/content-splitter-sizes")
+    assert saved_sizes is not None
+    assert int(saved_sizes[1]) > 0
+    assert int(saved_sizes[1]) == initial_sizes[1]
+
+    restored = build_window(qapp, window_settings)
+    qtbot.addWidget(restored)
+    restored.show()
+    qtbot.wait(20)
+    assert restored._content_splitter.sizes()[1] > 0
+
+    restored._set_page("logcat")
+    assert restored._content_splitter.sizes()[1] == 0
+    restored._set_page("system")
+    assert restored._content_splitter.sizes()[1] > 0
+
+
+def test_logcat_command_logged_to_terminal_without_stream_lines(
+    qtbot,
+    qapp: QApplication,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    window.show()
+
+    window._viewmodel._update_devices([Device("serial-1", "device")])
+    assert window._viewmodel.selected_serial.value == "serial-1"
+
+    window._logcat_viewmodel.start()
+    output_text = window._log_panel.output.toPlainText()
+    assert "> Menjalankan: adb -s serial-1 logcat -v threadtime" in output_text
+
+    sample_lines = [
+        "11-14 10:20:30.123  1234  5678 I TestTag : Sample log message 1",
+        "11-14 10:20:30.124  1234  5678 D TestTag : Sample log message 2",
+    ]
+    window._logcat_viewmodel._receive_batch(window._logcat_viewmodel._generation, sample_lines)
+
+    output_after_stream = window._log_panel.output.toPlainText()
+    assert "Sample log message 1" not in output_after_stream
+    assert "Sample log message 2" not in output_after_stream
+

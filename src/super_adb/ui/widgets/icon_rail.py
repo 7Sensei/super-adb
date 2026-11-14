@@ -13,6 +13,7 @@ class IconRail(QWidget):
         ("system", "monitor.svg", "Sistem"),
         ("apps", "app-window.svg", "Aplikasi"),
         ("files", "package.svg", "Berkas"),
+        ("logcat", "scroll-text.svg", "Logcat"),
         ("network", "wifi.svg", "Jaringan"),
     )
 
