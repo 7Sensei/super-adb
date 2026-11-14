@@ -1,15 +1,25 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 
 from super_adb.models.device import Device
 from super_adb.models.device_info import DeviceInfo
 from super_adb.models.log_entry import LogEntry, LogKind
 from super_adb.services.adb_service import AdbService
-from super_adb.services.errors import AdbError
+from super_adb.services.cancel_token import CancelToken
+from super_adb.services.errors import AdbCancelledError, AdbError
 from super_adb.viewmodels.base import Observable, Signal
 from super_adb.viewmodels.ports import UiDispatcher
+from super_adb.viewmodels.validation import (
+    validate_apk_paths,
+    validate_host_port,
+    validate_install_options,
+    validate_pairing_code,
+    validate_pull_paths,
+    validate_push_paths,
+)
 
 
 class MainViewModel:
@@ -31,12 +41,14 @@ class MainViewModel:
         self.device_info: Observable[DeviceInfo | None] = Observable(None)
         self.can_run_device_commands: Observable[bool] = Observable(False)
         self.is_busy: Observable[bool] = Observable(False)
+        self.can_cancel: Observable[bool] = Observable(False)
         self.status: Observable[str] = Observable("Siap")
         self.log_line: Signal[LogEntry] = Signal()
         self.log: Signal[str] = Signal()
 
         self._poll_lock = threading.Lock()
         self._poll_in_flight = False
+        self._active_cancel_token: CancelToken | None = None
 
     def check_devices(self) -> None:
         self._run_command(["adb", "devices", "-l"], update_devices=True)
@@ -136,6 +148,121 @@ class MainViewModel:
     def disconnect_devices(self) -> None:
         self._run_command(["adb", "disconnect"])
 
+    def pair(self, host_port: str, code: str) -> None:
+        try:
+            validate_host_port(host_port)
+            validate_pairing_code(code)
+        except ValueError as error:
+            self._reject_input(error)
+            return
+
+        def operation(on_line: Callable[[str], None]) -> str:
+            try:
+                return self._adb_service.pair(
+                    host_port,
+                    code,
+                    lambda line: on_line(line.replace(code, "******")),
+                )
+            except AdbError as error:
+                raise AdbError(str(error).replace(code, "******")) from error
+
+        self._run_service_operation(
+            ["adb", "pair", host_port, "******"],
+            operation,
+            on_success=lambda _: self._emit_log(
+                "Pairing berhasil. Sambungkan lewat Connect memakai IP:port dari layar "
+                "Debugging nirkabel (port-nya berbeda dari port pairing).",
+                "info",
+            ),
+        )
+
+    def push(self, local: str, remote: str) -> None:
+        try:
+            validate_push_paths(local, remote)
+        except ValueError as error:
+            self._reject_input(error)
+            return
+        serial = self._selected_device_for_operation()
+        if serial is None:
+            return
+        token = CancelToken()
+        self._run_service_operation(
+            ["adb", "-s", serial, "push", local, remote],
+            lambda on_line: self._adb_service.push(
+                serial, local, remote, on_line, token
+            ),
+            cancel_token=token,
+        )
+
+    def pull(self, remote: str, local: str) -> None:
+        try:
+            validate_pull_paths(remote, local)
+        except ValueError as error:
+            self._reject_input(error)
+            return
+        serial = self._selected_device_for_operation()
+        if serial is None:
+            return
+        token = CancelToken()
+        self._run_service_operation(
+            ["adb", "-s", serial, "pull", remote, local],
+            lambda on_line: self._adb_service.pull(
+                serial, remote, local, on_line, token
+            ),
+            cancel_token=token,
+        )
+
+    def install_apks(self, paths: list[str], options: list[str]) -> None:
+        try:
+            apks = validate_apk_paths(paths)
+            install_options = validate_install_options(options)
+        except ValueError as error:
+            self._reject_input(error)
+            return
+        serial = self._selected_device_for_operation()
+        if serial is None:
+            return
+        command = "install" if len(apks) == 1 else "install-multiple"
+        token = CancelToken()
+        self._run_service_operation(
+            ["adb", "-s", serial, command, *install_options, *apks],
+            lambda on_line: self._adb_service.install(
+                serial, apks, install_options, on_line, token
+            ),
+            cancel_token=token,
+        )
+
+    def reset_adb(self) -> None:
+        if self.is_busy.value:
+            self._reject_input(ValueError("ADB sedang menjalankan operasi lain."))
+            return
+
+        def operation(on_line: Callable[[str], None]) -> str:
+            self._adb_service.kill_server(on_line)
+            return self._adb_service.start_server(on_line)
+
+        self._run_service_operation(
+            "adb kill-server, lalu adb start-server",
+            operation,
+            on_success=lambda _: self.poll_devices(),
+        )
+
+    def show_adb_diagnostics(self) -> None:
+        def operation(on_line: Callable[[str], None]) -> str:
+            version = self._adb_service.version(on_line)
+            server_status = self._adb_service.server_status(on_line)
+            return "\n".join(part for part in (version, server_status) if part)
+
+        self._run_service_operation(
+            "adb version dan adb server-status",
+            operation,
+        )
+
+    def cancel_operation(self) -> None:
+        token = self._active_cancel_token
+        if token is not None and self.can_cancel.value:
+            token.cancel()
+
     def close(self) -> None:
         try:
             self._adb_service.close()
@@ -143,6 +270,9 @@ class MainViewModel:
             self._executor.shutdown(wait=False, cancel_futures=True)
 
     def _run_command(self, command: list[str], update_devices: bool = False) -> None:
+        if self.is_busy.value:
+            self._reject_input(ValueError("ADB sedang menjalankan operasi lain."))
+            return
         device_command = self._requires_device(command)
         if device_command:
             serial = self.selected_serial.value
@@ -159,6 +289,57 @@ class MainViewModel:
         self._executor.submit(self._execute, command).add_done_callback(
             lambda future: self._dispatcher.post(lambda: self._finish(future, update_devices))
         )
+
+    def _run_service_operation(
+        self,
+        command: list[str] | str,
+        operation: Callable[[Callable[[str], None]], str],
+        cancel_token: CancelToken | None = None,
+        on_success: Callable[[str], None] | None = None,
+    ) -> None:
+        if self.is_busy.value:
+            self._reject_input(ValueError("ADB sedang menjalankan operasi lain."))
+            return
+        self.is_busy.value = True
+        self.status.value = "Menjalankan perintah ADB"
+        self._active_cancel_token = cancel_token
+        self.can_cancel.value = False
+        command_text = " ".join(command) if isinstance(command, list) else command
+        self._emit_log(f"> Menjalankan: {command_text}", "command")
+
+        def run_operation() -> str:
+            if cancel_token is not None:
+                self._dispatcher.post(lambda: self._mark_cancellable(cancel_token))
+            return operation(self._service_line_callback)
+
+        future = self._executor.submit(run_operation)
+        future.add_done_callback(
+            lambda completed: self._dispatcher.post(
+                lambda: self._finish(
+                    completed,
+                    update_devices=False,
+                    on_success=on_success,
+                )
+            )
+        )
+
+    def _service_line_callback(self, line: str) -> None:
+        self._dispatcher.post(lambda: self._emit_log(line, "output"))
+
+    def _mark_cancellable(self, token: CancelToken) -> None:
+        if self._active_cancel_token is token and not token.cancelled:
+            self.can_cancel.value = True
+
+    def _reject_input(self, error: ValueError) -> None:
+        self.status.value = str(error)
+        self._emit_log(str(error), "error")
+
+    def _selected_device_for_operation(self) -> str | None:
+        serial = self.selected_serial.value
+        if serial is None or not self.can_run_device_commands.value:
+            self._reject_input(ValueError("Pilih perangkat ADB berstatus device terlebih dahulu."))
+            return None
+        return serial
 
     @staticmethod
     def _requires_device(command: list[str]) -> bool:
@@ -193,9 +374,13 @@ class MainViewModel:
         self,
         future: Future[str],
         update_devices: bool,
+        on_success: Callable[[str], None] | None = None,
     ) -> None:
         try:
             output = future.result()
+        except AdbCancelledError:
+            self.status.value = "Dibatalkan"
+            self._emit_log("Dibatalkan", "info")
         except AdbError as error:
             self.status.value = str(error)
             self._emit_log(f"Error: {error}", "error")
@@ -206,8 +391,12 @@ class MainViewModel:
             self.status.value = "Selesai"
             if update_devices:
                 self._update_devices(self._parse_devices(output))
+            if on_success is not None:
+                on_success(output)
         finally:
             self.is_busy.value = False
+            self.can_cancel.value = False
+            self._active_cancel_token = None
             self._emit_log("-" * 50, "info")
 
     def _finish_poll(self, future: Future[list[Device]]) -> None:
