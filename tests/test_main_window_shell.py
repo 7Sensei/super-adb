@@ -518,11 +518,11 @@ def test_native_font_change_rerenders_application_widgets(
         after_image = after_image.convertToFormat(QImage.Format.Format_ARGB32)
         before_hash = hashlib.sha256(
             f"{before_image.width()}x{before_image.height()}".encode()
-            + before_image.bits().tobytes()
+            + bytes(before_image.bits())
         ).hexdigest()
         after_hash = hashlib.sha256(
             f"{after_image.width()}x{after_image.height()}".encode()
-            + after_image.bits().tobytes()
+            + bytes(after_image.bits())
         ).hexdigest()
         if before_hash == after_hash:
             unchanged.append(
@@ -1249,8 +1249,8 @@ def test_native_font_change_keeps_logcat_table_monospace(
     image_after = status_label.grab().toImage()
 
     # Application label re-renders with Comic Sans MS
-    before_bytes = image_before.convertToFormat(QImage.Format.Format_ARGB32).bits().tobytes()
-    after_bytes = image_after.convertToFormat(QImage.Format.Format_ARGB32).bits().tobytes()
+    before_bytes = bytes(image_before.convertToFormat(QImage.Format.Format_ARGB32).bits())
+    after_bytes = bytes(image_after.convertToFormat(QImage.Format.Format_ARGB32).bits())
     assert before_bytes != after_bytes
 
     # Table retains monospace style in stylesheet
