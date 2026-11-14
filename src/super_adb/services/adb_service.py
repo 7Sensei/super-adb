@@ -10,7 +10,13 @@ from collections.abc import Callable, Iterator
 from typing import Protocol
 
 from super_adb.models.device_info import DeviceInfo
-from super_adb.services.errors import AdbError, AdbNotFoundError, AdbTimeoutError
+from super_adb.services.cancel_token import CancelToken
+from super_adb.services.errors import (
+    AdbCancelledError,
+    AdbError,
+    AdbNotFoundError,
+    AdbTimeoutError,
+)
 
 
 class AdbService(Protocol):
@@ -24,6 +30,43 @@ class AdbService(Protocol):
 
     def get_device_info(self, serial: str) -> DeviceInfo:
         """Return available device properties; unavailable fields remain unset."""
+
+    def pair(self, host_port: str, code: str, on_line: Callable[[str], None]) -> str: ...
+
+    def push(
+        self,
+        serial: str,
+        local: str,
+        remote: str,
+        on_line: Callable[[str], None],
+        cancel_token: CancelToken,
+    ) -> str: ...
+
+    def pull(
+        self,
+        serial: str,
+        remote: str,
+        local: str,
+        on_line: Callable[[str], None],
+        cancel_token: CancelToken,
+    ) -> str: ...
+
+    def install(
+        self,
+        serial: str,
+        apks: list[str],
+        options: list[str],
+        on_line: Callable[[str], None],
+        cancel_token: CancelToken,
+    ) -> str: ...
+
+    def kill_server(self, on_line: Callable[[str], None]) -> str: ...
+
+    def start_server(self, on_line: Callable[[str], None]) -> str: ...
+
+    def version(self, on_line: Callable[[str], None]) -> str: ...
+
+    def server_status(self, on_line: Callable[[str], None]) -> str: ...
 
     def close(self) -> None:
         """Stop active ADB processes and release service resources."""
@@ -43,6 +86,7 @@ class SubprocessAdbService:
         command: list[str],
         on_line: Callable[[str], None],
         timeout: float | None = None,
+        cancel_token: CancelToken | None = None,
     ) -> str:
         if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
             raise AdbError("Perintah ADB harus berupa list[str].")
@@ -78,21 +122,23 @@ class SubprocessAdbService:
                 output_lines: list[str] = []
                 timeout = self._timeout_for_command(command) if timeout is None else timeout
                 deadline = time.monotonic() + timeout if timeout is not None else None
-                for raw_line in self._read_lines(process, command, deadline):
+                for raw_line in self._read_lines(
+                    process,
+                    command,
+                    deadline,
+                    timeout,
+                    cancel_token,
+                ):
                     line = raw_line.rstrip("\r\n")
                     output_lines.append(line)
                     on_line(line)
-                if deadline is None:
-                    returncode = process.wait()
-                else:
-                    remaining = deadline - time.monotonic()
-                    try:
-                        returncode = process.wait(timeout=max(remaining, 0))
-                    except subprocess.TimeoutExpired:
-                        self._stop_process(process)
-                        raise AdbTimeoutError(
-                            self._timeout_message(command, self._command_timeout)
-                        ) from None
+                returncode = self._wait_for_process(
+                    process,
+                    command,
+                    deadline,
+                    timeout,
+                    cancel_token,
+                )
         except FileNotFoundError as error:
             raise AdbNotFoundError(
                 "ADB tidak ditemukan. Pasang Android Platform Tools dan tambahkan adb ke PATH."
@@ -113,6 +159,92 @@ class SubprocessAdbService:
             raise AdbError(
                 "Perangkat ADB belum diotorisasi. Setujui dialog USB debugging pada perangkat."
             )
+        return output
+
+    def pair(self, host_port: str, code: str, on_line: Callable[[str], None]) -> str:
+        def redacted_line(line: str) -> None:
+            on_line(line.replace(code, "******"))
+
+        try:
+            return self.execute(
+                ["adb", "pair", host_port, code],
+                redacted_line,
+                timeout=30.0,
+            )
+        except AdbTimeoutError as error:
+            raise AdbTimeoutError(str(error).replace(code, "******")) from error
+        except AdbNotFoundError as error:
+            raise AdbNotFoundError(str(error).replace(code, "******")) from error
+        except AdbError as error:
+            raise AdbError(str(error).replace(code, "******")) from error
+
+    def push(
+        self,
+        serial: str,
+        local: str,
+        remote: str,
+        on_line: Callable[[str], None],
+        cancel_token: CancelToken,
+    ) -> str:
+        return self.execute(
+            ["adb", "-s", serial, "push", local, remote],
+            on_line,
+            cancel_token=cancel_token,
+        )
+
+    def pull(
+        self,
+        serial: str,
+        remote: str,
+        local: str,
+        on_line: Callable[[str], None],
+        cancel_token: CancelToken,
+    ) -> str:
+        return self.execute(
+            ["adb", "-s", serial, "pull", remote, local],
+            on_line,
+            cancel_token=cancel_token,
+        )
+
+    def install(
+        self,
+        serial: str,
+        apks: list[str],
+        options: list[str],
+        on_line: Callable[[str], None],
+        cancel_token: CancelToken,
+    ) -> str:
+        command = "install" if len(apks) == 1 else "install-multiple"
+        return self.execute(
+            ["adb", "-s", serial, command, *options, *apks],
+            on_line,
+            cancel_token=cancel_token,
+        )
+
+    def kill_server(self, on_line: Callable[[str], None]) -> str:
+        return self.execute(["adb", "kill-server"], on_line)
+
+    def start_server(self, on_line: Callable[[str], None]) -> str:
+        return self.execute(["adb", "start-server"], on_line, timeout=15.0)
+
+    def version(self, on_line: Callable[[str], None]) -> str:
+        return self.execute(["adb", "version"], on_line)
+
+    def server_status(self, on_line: Callable[[str], None]) -> str:
+        lines: list[str] = []
+        try:
+            output = self.execute(["adb", "server-status"], lines.append)
+        except AdbError as error:
+            message = str(error).casefold()
+            if "unknown command" not in message or "server-status" not in message:
+                for line in lines:
+                    on_line(line)
+                raise
+            unsupported = "adb Anda belum mendukung server-status"
+            on_line(unsupported)
+            return unsupported
+        for line in lines:
+            on_line(line)
         return output
 
     @staticmethod
@@ -206,11 +338,13 @@ class SubprocessAdbService:
         process: subprocess.Popen[str],
         command: list[str],
         deadline: float | None,
+        timeout: float | None,
+        cancel_token: CancelToken | None,
     ) -> Iterator[str]:
         stdout = process.stdout
         if stdout is None:
             raise AdbError("Output ADB tidak dapat dibaca.")
-        if deadline is None:
+        if deadline is None and cancel_token is None:
             yield from stdout
             return
 
@@ -220,33 +354,63 @@ class SubprocessAdbService:
             try:
                 for line in stdout:
                     lines.put(line)
+            except (OSError, ValueError):
+                pass
             finally:
                 lines.put(None)
 
         reader = threading.Thread(target=read_output, name="adb-output", daemon=True)
         reader.start()
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            if cancel_token is not None and cancel_token.cancelled:
                 self._stop_process(process)
-                raise AdbTimeoutError(self._timeout_message(command, self._command_timeout))
+                raise AdbCancelledError("Operasi ADB dibatalkan.")
+            remaining = deadline - time.monotonic() if deadline is not None else None
+            if remaining is not None and remaining <= 0:
+                self._stop_process(process)
+                raise AdbTimeoutError(self._timeout_message(command, timeout or 0))
             try:
-                line = lines.get(timeout=remaining)
+                interval = min(remaining, 0.05) if remaining is not None else 0.05
+                line = lines.get(timeout=interval)
             except queue.Empty:
-                self._stop_process(process)
-                raise AdbTimeoutError(
-                    self._timeout_message(command, self._command_timeout)
-                ) from None
+                continue
             if line is None:
                 return
             yield line
 
     @staticmethod
     def _timeout_message(command: list[str], timeout: float) -> str:
+        display_command = command
+        if command[1:2] == ["pair"] and len(command) > 3:
+            display_command = [*command[:3], "******", *command[4:]]
         return (
-            f"Perintah {' '.join(command)} melewati batas waktu {timeout:g} detik; "
+            f"Perintah {' '.join(display_command)} melewati batas waktu {timeout:g} detik; "
             "proses dihentikan."
         )
+
+    def _wait_for_process(
+        self,
+        process: subprocess.Popen[str],
+        command: list[str],
+        deadline: float | None,
+        timeout: float | None,
+        cancel_token: CancelToken | None,
+    ) -> int:
+        if deadline is None and cancel_token is None:
+            return process.wait()
+        while True:
+            if cancel_token is not None and cancel_token.cancelled:
+                self._stop_process(process)
+                raise AdbCancelledError("Operasi ADB dibatalkan.")
+            remaining = deadline - time.monotonic() if deadline is not None else None
+            if remaining is not None and remaining <= 0:
+                self._stop_process(process)
+                raise AdbTimeoutError(self._timeout_message(command, timeout or 0))
+            interval = min(remaining, 0.05) if remaining is not None else 0.05
+            try:
+                return process.wait(timeout=interval)
+            except subprocess.TimeoutExpired:
+                continue
 
     def close(self) -> None:
         with self._process_lock:

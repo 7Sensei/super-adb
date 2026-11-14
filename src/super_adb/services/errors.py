@@ -8,3 +8,7 @@ class AdbNotFoundError(AdbError):
 
 class AdbTimeoutError(AdbError):
     """An ADB command exceeded its time limit."""
+
+
+class AdbCancelledError(AdbError):
+    """An ADB operation was cancelled."""

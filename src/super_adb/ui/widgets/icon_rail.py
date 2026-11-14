@@ -12,6 +12,7 @@ class IconRail(QWidget):
     _PAGES = (
         ("system", "monitor.svg", "Sistem"),
         ("apps", "app-window.svg", "Aplikasi"),
+        ("files", "package.svg", "Berkas"),
         ("network", "wifi.svg", "Jaringan"),
     )
 

@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-from PySide6.QtCore import QSignalBlocker
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QWidget
 
 from super_adb.models.device import Device
@@ -56,7 +56,23 @@ class DeviceChips(QWidget):
             self.selector.setEnabled(True)
             for device in devices:
                 status = "Siap" if device.state == "device" else device.state
-                self.selector.addItem(f"{device.serial}  ·  {status}", device.serial)
+                serial = self._short_serial(device.serial)
+                label = (
+                    f"{device.model}  ·  {serial}  ·  {status}"
+                    if device.model
+                    else f"{device.serial}  ·  {status}"
+                )
+                self.selector.addItem(label, device.serial)
+                tooltip = (
+                    f"{device.model}  ·  {device.serial}  ·  {device.state}"
+                    if device.model
+                    else f"{device.serial}  ·  {device.state}"
+                )
+                self.selector.setItemData(
+                    self.selector.count() - 1,
+                    tooltip,
+                    Qt.ItemDataRole.ToolTipRole,
+                )
         del blocker
         self.select_serial(self._selected_serial.value)
 
@@ -71,3 +87,7 @@ class DeviceChips(QWidget):
     def _selection_changed(self, index: int) -> None:
         serial = self.selector.itemData(index)
         self._select_device(serial if isinstance(serial, str) else None)
+
+    @staticmethod
+    def _short_serial(serial: str) -> str:
+        return f"{serial[:9]}…" if len(serial) > 12 else serial
