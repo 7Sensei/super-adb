@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from super_adb.viewmodels.validation import validate_host_port, validate_pairing_code
+
 
 class InstallDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -167,6 +169,78 @@ class UninstallDialog(QDialog):
     def _accept_uninstall(self) -> None:
         if not self.package_name:
             self.validation_label.setText("Masukkan nama package.")
+            self.validation_label.setVisible(True)
+            return
+        self.accept()
+
+
+class PairDialog(QDialog):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Pairing nirkabel")
+        self.setObjectName("pairDialog")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(10)
+
+        form = QFormLayout()
+        self.host_port_input = QLineEdit(self)
+        self.host_port_input.setObjectName("pairHostPort")
+        self.host_port_input.setPlaceholderText("192.0.2.1:37000")
+        form.addRow("IP:port pairing", self.host_port_input)
+        self.code_input = QLineEdit(self)
+        self.code_input.setObjectName("pairingCode")
+        self.code_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.code_input.setMaxLength(6)
+        self.code_input.setPlaceholderText("6 digit")
+        form.addRow("Kode pairing (6 digit)", self.code_input)
+        layout.addLayout(form)
+
+        help_text = QLabel(
+            "Di HP: Opsi Pengembang > Debugging nirkabel > Pasangkan perangkat "
+            "dengan kode pairing. Kode berlaku selama layar pairing di HP masih terbuka.",
+            self,
+        )
+        help_text.setObjectName("mutedText")
+        help_text.setWordWrap(True)
+        layout.addWidget(help_text)
+
+        self.validation_label = QLabel("", self)
+        self.validation_label.setObjectName("dialogValidationError")
+        self.validation_label.setWordWrap(True)
+        self.validation_label.setVisible(False)
+        layout.addWidget(self.validation_label)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel_button = QPushButton("Batal", self)
+        cancel_button.setObjectName("cancelPairing")
+        cancel_button.clicked.connect(self.reject)
+        buttons.addWidget(cancel_button)
+        self.pair_button = QPushButton("Pair", self)
+        self.pair_button.setObjectName("confirmPairing")
+        self.pair_button.setProperty("variant", "primary")
+        self.pair_button.style().unpolish(self.pair_button)
+        self.pair_button.style().polish(self.pair_button)
+        self.pair_button.clicked.connect(self._accept_pairing)
+        buttons.addWidget(self.pair_button)
+        layout.addLayout(buttons)
+
+    @property
+    def host_port(self) -> str:
+        return self.host_port_input.text()
+
+    @property
+    def pairing_code(self) -> str:
+        return self.code_input.text()
+
+    def _accept_pairing(self) -> None:
+        try:
+            validate_host_port(self.host_port)
+            validate_pairing_code(self.pairing_code)
+        except ValueError as error:
+            self.validation_label.setText(str(error))
             self.validation_label.setVisible(True)
             return
         self.accept()

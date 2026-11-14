@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFrame,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QWidget,
@@ -26,7 +27,7 @@ from super_adb.models.device_info import DeviceInfo
 from super_adb.services.errors import AdbNotFoundError
 from super_adb.services.settings_store import JsonSettingsStore, SettingsStore
 from super_adb.ui import main_window as main_window_module
-from super_adb.ui.dialogs import InstallDialog, UninstallDialog
+from super_adb.ui.dialogs import InstallDialog, PairDialog, UninstallDialog
 from super_adb.ui.main_window import MainWindow
 from super_adb.ui.pages import apps as apps_page
 from super_adb.ui.pages import network as network_page
@@ -581,7 +582,15 @@ def test_pages_expose_all_existing_actions_and_settings(qtbot, qapp: QApplicatio
             "action-reboot",
         }),
         (1, {"action-install-apk", "action-list-apps", "action-uninstall-app"}),
-        (3, {"action-enable-tcpip", "action-connect-wireless", "action-disconnect-devices"}),
+        (
+            3,
+            {
+                "action-pair-wireless",
+                "action-enable-tcpip",
+                "action-connect-wireless",
+                "action-disconnect-devices",
+            },
+        ),
     )
     for index, expected in expected_actions:
         page = window.page_stack.widget(index)
@@ -694,6 +703,29 @@ def test_uninstall_dialog_has_keep_data_option(qtbot) -> None:
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert dialog.package_name == "com.example.app"
     assert dialog.keep_data is True
+
+
+def test_pair_dialog_validates_host_port_and_password_code(qtbot) -> None:
+    dialog = PairDialog()
+    qtbot.addWidget(dialog)
+    dialog.show()
+
+    qtbot.mouseClick(dialog.pair_button, Qt.MouseButton.LeftButton)
+    assert not dialog.validation_label.isHidden()
+    assert "IPv4:port" in dialog.validation_label.text()
+
+    dialog.host_port_input.setText("192.0.2.1:37000")
+    dialog.code_input.setText("12345")
+    assert dialog.code_input.echoMode() == QLineEdit.EchoMode.Password
+    qtbot.mouseClick(dialog.pair_button, Qt.MouseButton.LeftButton)
+    assert "tepat 6 digit" in dialog.validation_label.text()
+    assert dialog.result() != QDialog.DialogCode.Accepted
+
+    dialog.code_input.setText("123456")
+    qtbot.mouseClick(dialog.pair_button, Qt.MouseButton.LeftButton)
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.host_port == "192.0.2.1:37000"
+    assert dialog.pairing_code == "123456"
 
 
 def test_system_action_cards_fit_compact_grid(qtbot, qapp: QApplication) -> None:
