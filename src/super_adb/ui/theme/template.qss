@@ -186,6 +186,10 @@ QLabel#fileValidationError {
     color: $danger_text;
 }
 
+QLabel#dialogValidationError {
+    color: $danger_text;
+}
+
 QPlainTextEdit#logOutput {
     background-color: $raised;
     border: 1px solid $border;

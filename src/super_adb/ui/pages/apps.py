@@ -1,6 +1,6 @@
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QDialog, QWidget
 
-from super_adb.ui.dialogs import ask_package_name, choose_apk_file
+from super_adb.ui.dialogs import InstallDialog, UninstallDialog
 from super_adb.ui.pages.actions import ActionDefinition, ActionPage
 from super_adb.ui.theme.manager import ThemeManager
 from super_adb.viewmodels.main_viewmodel import MainViewModel
@@ -42,11 +42,11 @@ class AppsPage(ActionPage):
         super().__init__(actions, theme_manager, parent)
 
     def _install_apk(self, viewmodel: MainViewModel) -> None:
-        file_path = choose_apk_file(self)
-        if file_path:
-            viewmodel.install_apk(file_path)
+        dialog = InstallDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            viewmodel.install_apks(dialog.selected_apks, dialog.options)
 
     def _uninstall_app(self, viewmodel: MainViewModel) -> None:
-        package_name = ask_package_name(self)
-        if package_name:
-            viewmodel.uninstall_app(package_name)
+        dialog = UninstallDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            viewmodel.uninstall_app(dialog.package_name, dialog.keep_data)

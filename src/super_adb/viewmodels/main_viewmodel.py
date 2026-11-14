@@ -134,9 +134,10 @@ class MainViewModel:
         if file_path and self._is_safe_argument(file_path, "Path APK"):
             self._run_command(["adb", "install", file_path])
 
-    def uninstall_app(self, package_name: str) -> None:
+    def uninstall_app(self, package_name: str, keep_data: bool = False) -> None:
         if package_name and self._is_safe_argument(package_name, "Package name"):
-            self._run_command(["adb", "uninstall", package_name])
+            options = ["-k"] if keep_data else []
+            self._run_command(["adb", "uninstall", *options, package_name])
 
     def enable_tcpip(self) -> None:
         self._run_command(["adb", "tcpip", "5555"])

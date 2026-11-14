@@ -277,6 +277,23 @@ def test_existing_actions_dispatch_their_original_adb_commands() -> None:
     assert "cat /proc/meminfo" in service.commands[2][4]
 
 
+def test_uninstall_can_keep_application_data() -> None:
+    service = FakeAdb()
+    viewmodel = make_viewmodel(service)
+    viewmodel._update_devices([Device("serial-1", "device")])
+
+    viewmodel.uninstall_app("com.example.app", keep_data=True)
+
+    assert service.commands[-1] == [
+        "adb",
+        "-s",
+        "serial-1",
+        "uninstall",
+        "-k",
+        "com.example.app",
+    ]
+
+
 def test_observable_notifies_only_when_value_changes_and_unsubscribes() -> None:
     observable = Observable(1)
     observed: list[int] = []

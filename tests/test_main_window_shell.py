@@ -10,7 +10,15 @@ import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontInfo, QImage, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QPushButton, QScrollArea, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QPushButton,
+    QScrollArea,
+    QWidget,
+)
 
 from super_adb.models.app_settings import AppSettings
 from super_adb.models.device import Device
@@ -18,6 +26,7 @@ from super_adb.models.device_info import DeviceInfo
 from super_adb.services.errors import AdbNotFoundError
 from super_adb.services.settings_store import JsonSettingsStore, SettingsStore
 from super_adb.ui import main_window as main_window_module
+from super_adb.ui.dialogs import InstallDialog, UninstallDialog
 from super_adb.ui.main_window import MainWindow
 from super_adb.ui.pages import apps as apps_page
 from super_adb.ui.pages import network as network_page
@@ -71,6 +80,13 @@ class FakeAdb:
             battery_level=75,
             charging=True,
         )
+
+    def install(self, serial, apks, options, on_line, cancel_token):
+        command = "install" if len(apks) == 1 else "install-multiple"
+        self.commands.append(
+            ["adb", "-s", serial, command, *options, *apks]
+        )
+        return ""
 
 
 class MissingAdb(FakeAdb):
@@ -633,6 +649,53 @@ def test_action_buttons_set_primary_and_danger_variants(qtbot, qapp: QApplicatio
     assert connect is not None and connect.property("variant") == "primary"
 
 
+def test_install_dialog_requires_apks_and_returns_selected_options(
+    qtbot,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    first_apk = str(tmp_path / "base.apk")
+    split_apk = str(tmp_path / "split.apk")
+    dialog = InstallDialog()
+    qtbot.addWidget(dialog)
+    dialog.show()
+
+    qtbot.mouseClick(dialog.install_button, Qt.MouseButton.LeftButton)
+    assert not dialog.validation_label.isHidden()
+    assert dialog.validation_label.text() == "Pilih minimal satu berkas APK."
+
+    monkeypatch.setattr(
+        "super_adb.ui.dialogs.QFileDialog.getOpenFileNames",
+        lambda *args: ([first_apk, split_apk], "APK Files (*.apk)"),
+    )
+    qtbot.mouseClick(dialog.choose_apks_button, Qt.MouseButton.LeftButton)
+    dialog.reinstall_checkbox.setChecked(True)
+    dialog.downgrade_checkbox.setChecked(True)
+    dialog.grant_permissions_checkbox.setChecked(True)
+    dialog.test_only_checkbox.setChecked(True)
+    qtbot.mouseClick(dialog.install_button, Qt.MouseButton.LeftButton)
+
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.selected_apks == [first_apk, split_apk]
+    assert dialog.options == ["-r", "-d", "-g", "-t"]
+
+
+def test_uninstall_dialog_has_keep_data_option(qtbot) -> None:
+    dialog = UninstallDialog()
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.mouseClick(dialog.confirm_button, Qt.MouseButton.LeftButton)
+    assert not dialog.validation_label.isHidden()
+
+    dialog.package_input.setText("com.example.app")
+    dialog.keep_data_checkbox.setChecked(True)
+    qtbot.mouseClick(dialog.confirm_button, Qt.MouseButton.LeftButton)
+
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.package_name == "com.example.app"
+    assert dialog.keep_data is True
+
+
 def test_system_action_cards_fit_compact_grid(qtbot, qapp: QApplication) -> None:
     window = build_window(qapp)
     qtbot.addWidget(window)
@@ -746,6 +809,7 @@ def test_page_actions_preserve_install_uninstall_and_wireless_flows(
     qtbot,
     qapp: QApplication,
     monkeypatch,
+    tmp_path,
 ) -> None:
     window = build_window(qapp)
     qtbot.addWidget(window)
@@ -754,26 +818,37 @@ def test_page_actions_preserve_install_uninstall_and_wireless_flows(
     adb = viewmodel._adb_service
     adb.commands.clear()
 
-    monkeypatch.setattr(apps_page, "choose_apk_file", lambda parent: r"C:\temp\sample.apk")
-    monkeypatch.setattr(apps_page, "ask_package_name", lambda parent: "com.example.sample")
+    apk_path = tmp_path / "sample.apk"
+    apk_path.write_text("apk", encoding="utf-8")
+
+    def accept_install(dialog):
+        dialog._selected_apks = [str(apk_path)]
+        return QDialog.DialogCode.Accepted
+
+    def accept_uninstall(dialog):
+        dialog.package_input.setText("com.example.sample")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(apps_page.InstallDialog, "exec", accept_install)
+    monkeypatch.setattr(apps_page.UninstallDialog, "exec", accept_uninstall)
     window.icon_rail.pageRequested.emit("apps")
     for action_id in ("install-apk", "uninstall-app"):
         button = window.findChild(QPushButton, f"action-{action_id}")
         assert button is not None
         qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
 
-    monkeypatch.setattr(network_page, "ask_device_ip", lambda parent: "192.0.2.1")
+    monkeypatch.setattr(network_page, "ask_device_ip", lambda parent: "192.0.2.1:5555")
     window.icon_rail.pageRequested.emit("network")
     connect_button = window.findChild(QPushButton, "action-connect-wireless")
     assert connect_button is not None
     qtbot.mouseClick(connect_button, Qt.MouseButton.LeftButton)
 
     assert adb.commands == [
-        ["adb", "-s", "serial-1", "install", r"C:\temp\sample.apk"],
+        ["adb", "-s", "serial-1", "install", str(apk_path)],
         ["adb", "-s", "serial-1", "uninstall", "com.example.sample"],
-        ["adb", "connect", "192.0.2.1"],
+        ["adb", "connect", "192.0.2.1:5555"],
     ]
-    assert "Menjalankan: adb -s serial-1 install C:\\temp\\sample.apk" in (
+    assert     f"Menjalankan: adb -s serial-1 install {apk_path}" in (
         window._log_panel.output.toPlainText()
     )
 
