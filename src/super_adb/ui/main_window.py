@@ -22,6 +22,7 @@ from super_adb.models.app_settings import ThemeMode
 from super_adb.models.device import Device
 from super_adb.ui.icons import load_icon
 from super_adb.ui.pages.apps import AppsPage
+from super_adb.ui.pages.files import FilesPage
 from super_adb.ui.pages.network import NetworkPage
 from super_adb.ui.pages.settings import SettingsPage
 from super_adb.ui.pages.system import SystemPage
@@ -39,9 +40,11 @@ from super_adb.viewmodels.settings_viewmodel import SettingsViewModel
 _PAGE_DETAILS = {
     "system": ("Sistem", "Informasi dan kontrol perangkat Android"),
     "apps": ("Aplikasi", "Kelola aplikasi yang terpasang pada perangkat"),
+    "files": ("Berkas", "Kirim berkas ke perangkat atau ambil berkas dari perangkat"),
     "network": ("Jaringan", "Hubungkan perangkat melalui ADB over TCP/IP"),
     "settings": ("Pengaturan", "Preferensi tampilan aplikasi"),
 }
+_PAGE_ORDER = ("system", "apps", "files", "network", "settings")
 
 
 class MainWindow(QMainWindow):
@@ -201,6 +204,8 @@ class MainWindow(QMainWindow):
         self._page_stack.setObjectName("pageStack")
         self._page_stack.addWidget(SystemPage(self._viewmodel, self._theme_manager))
         self._page_stack.addWidget(AppsPage(self._viewmodel, self._theme_manager))
+        self._files_page = FilesPage(self._viewmodel, self._page_stack)
+        self._page_stack.addWidget(self._files_page)
         self._page_stack.addWidget(NetworkPage(self._viewmodel, self._theme_manager))
         self._settings_page = SettingsPage(
             self._settings_viewmodel,
@@ -240,8 +245,7 @@ class MainWindow(QMainWindow):
         self._update_busy(self._viewmodel.is_busy.value)
 
     def _install_shortcuts(self) -> None:
-        pages = ("system", "apps", "network", "settings")
-        for index, page in enumerate(pages, start=1):
+        for index, page in enumerate(_PAGE_ORDER, start=1):
             shortcut = QShortcut(QKeySequence(f"Ctrl+{index}"), self)
             shortcut.activated.connect(lambda page=page: self._set_page(page))
         refresh = QShortcut(QKeySequence("F5"), self)
@@ -250,8 +254,7 @@ class MainWindow(QMainWindow):
         clear_log.activated.connect(self._log_panel.clear)
 
     def _set_page(self, page: str) -> None:
-        pages = ("system", "apps", "network", "settings")
-        index = pages.index(page)
+        index = _PAGE_ORDER.index(page)
         self._page_stack.setCurrentIndex(index)
         self._icon_rail.set_current_page(page)
         title, description = _PAGE_DETAILS[page]
@@ -361,6 +364,7 @@ class MainWindow(QMainWindow):
         self._elapsed_timer.stop()
         self._device_chips.dispose()
         self._device_panel.dispose()
+        self._files_page.dispose()
         self._settings_page.dispose()
         for unsubscribe in self._unsubscribers:
             unsubscribe()

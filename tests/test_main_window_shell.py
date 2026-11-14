@@ -151,7 +151,7 @@ def test_theme_changes_stay_synchronized_and_persist(
     store.save(AppSettings(theme_mode=initial_mode, font_family="Poppins"))
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
-    settings_page = window.page_stack.widget(3)
+    settings_page = window.page_stack.widget(4)
 
     def assert_theme(mode: str) -> None:
         tokens = window._theme_manager.tokens
@@ -181,7 +181,7 @@ def test_system_theme_change_keeps_system_mode_selected_and_persisted(
     store.save(AppSettings(theme_mode="dark", font_family="Poppins"))
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
-    settings_page = window.page_stack.widget(3)
+    settings_page = window.page_stack.widget(4)
     settings_page.theme_selector.setCurrentIndex(
         settings_page.theme_selector.findData("system")
     )
@@ -238,7 +238,7 @@ def test_selecting_font_only_changes_preview_until_applied(
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
     window.show()
-    settings_page = window.page_stack.widget(3)
+    settings_page = window.page_stack.widget(4)
     assert settings_page.font_list.minimumHeight() >= 240
     assert settings_page._fonts == sorted(settings_page._fonts, key=str.casefold)
     assert len({family.casefold() for family in settings_page._fonts}) == len(
@@ -300,7 +300,7 @@ def test_restore_default_font_applies_and_saves_default(
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
     qapp.setFont(QFont("Arial"))
-    settings_page = window.page_stack.widget(3)
+    settings_page = window.page_stack.widget(4)
 
     QTest.mouseClick(settings_page.default_font_button, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(
@@ -328,7 +328,7 @@ def test_font_application_sequence_is_deterministic(
     store.save(AppSettings(theme_mode="dark", font_family="Segoe UI"))
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
-    page = window.page_stack.widget(3)
+    page = window.page_stack.widget(4)
 
     for family in sequence:
         page.font_list.setCurrentItem(page._font_items[family])
@@ -358,7 +358,7 @@ def test_failed_font_application_keeps_previous_font_and_setting(
     store.save(AppSettings(theme_mode="dark", font_family="Arial"))
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
-    page = window.page_stack.widget(3)
+    page = window.page_stack.widget(4)
     requested = next(
         family for family in page._fonts if family != "Arial"
     )
@@ -385,7 +385,7 @@ def test_font_buttons_are_right_aligned_primary_and_width_stable(
     store = JsonSettingsStore(tmp_path / "settings.json")
     store.save(AppSettings(theme_mode="dark", font_family="Arial"))
     window = build_window(qapp, settings_store=store)
-    page = window.page_stack.widget(3)
+    page = window.page_stack.widget(4)
     button_layout = page.apply_font_button.parentWidget().layout()
     initial_width = page.apply_font_button.width()
 
@@ -500,7 +500,7 @@ def test_unavailable_saved_font_uses_fallback_without_overwriting_store(
     store.save(AppSettings(theme_mode="dark", font_family=saved_family))
     window = build_window(qapp, settings_store=store)
     qtbot.addWidget(window)
-    settings_page = window.page_stack.widget(3)
+    settings_page = window.page_stack.widget(4)
 
     assert window._theme_manager.font_family == "Segoe UI"
     assert settings_page.current_font.text() == (
@@ -519,7 +519,7 @@ def test_main_window_builds_shell_and_navigation(qtbot, qapp: QApplication) -> N
 
     assert window.minimumWidth() == 1000
     assert window.minimumHeight() == 650
-    assert window.page_stack.count() == 4
+    assert window.page_stack.count() == 5
     assert window.page_stack.currentIndex() == 0
 
     window.activateWindow()
@@ -528,6 +528,20 @@ def test_main_window_builds_shell_and_navigation(qtbot, qapp: QApplication) -> N
     qtbot.keyClick(window, Qt.Key.Key_2, modifier=Qt.KeyboardModifier.ControlModifier)
     assert window.page_stack.currentIndex() == 1
     assert window.icon_rail.current_page == "apps"
+
+    for shortcut, page, index in (
+        (3, "files", 2),
+        (4, "network", 3),
+        (5, "settings", 4),
+        (1, "system", 0),
+    ):
+        qtbot.keyClick(
+            window,
+            getattr(Qt.Key, f"Key_{shortcut}"),
+            modifier=Qt.KeyboardModifier.ControlModifier,
+        )
+        assert window.page_stack.currentIndex() == index
+        assert window.icon_rail.current_page == page
 
     window._log_panel.append_text("clear me")
     qtbot.keyClick(window, Qt.Key.Key_L, modifier=Qt.KeyboardModifier.ControlModifier)
@@ -543,26 +557,63 @@ def test_pages_expose_all_existing_actions_and_settings(qtbot, qapp: QApplicatio
     qtbot.addWidget(window)
 
     expected_actions = (
-        {
+        (0, {
             "action-check-devices",
             "action-basic-info",
             "action-hardware",
             "action-battery",
             "action-reboot",
-        },
-        {"action-install-apk", "action-list-apps", "action-uninstall-app"},
-        {"action-enable-tcpip", "action-connect-wireless", "action-disconnect-devices"},
+        }),
+        (1, {"action-install-apk", "action-list-apps", "action-uninstall-app"}),
+        (3, {"action-enable-tcpip", "action-connect-wireless", "action-disconnect-devices"}),
     )
-    for index, expected in enumerate(expected_actions):
+    for index, expected in expected_actions:
         page = window.page_stack.widget(index)
         actual = {button.objectName() for button in page.findChildren(QPushButton)}
         assert actual == expected
 
-    settings = window.page_stack.widget(3)
+    files_page = window.page_stack.widget(2)
+    assert files_page.findChild(QPushButton, "pushFiles") is not None
+    assert files_page.findChild(QPushButton, "pullFiles") is not None
+
+    settings = window.page_stack.widget(4)
     theme_selector = settings.findChild(QComboBox, "themeSelector")
     assert theme_selector is not None
     theme_selector.setCurrentIndex(theme_selector.findData("light"))
     assert window._settings_viewmodel.theme_mode.value == "light"
+
+
+def test_files_page_controls_validate_inline_and_disable_without_device(
+    qtbot,
+    qapp: QApplication,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    page = window.page_stack.widget(2)
+    window._viewmodel._update_devices([])
+
+    assert not page.push_button.isEnabled()
+    assert not page.pull_button.isEnabled()
+    assert page.push_button.toolTip() == (
+        "Pilih perangkat ADB berstatus device terlebih dahulu."
+    )
+    assert page.pull_button.toolTip() == page.push_button.toolTip()
+
+    window._viewmodel._update_devices([Device("serial-1", "device")])
+    assert page.push_button.isEnabled()
+    assert page.pull_button.isEnabled()
+
+    page.push_local_path.setText("relative.file")
+    page.push_remote_path.setCurrentText("/sdcard/Download/")
+    page._push_files()
+    assert not page.push_error.isHidden()
+    assert "absolut" in page.push_error.text()
+
+    page.pull_remote_path.setText("relative/path")
+    page.pull_local_folder.setText("relative-folder")
+    page._pull_files()
+    assert not page.pull_error.isHidden()
+    assert "Path HP" in page.pull_error.text()
 
 
 def test_action_buttons_set_primary_and_danger_variants(qtbot, qapp: QApplication) -> None:

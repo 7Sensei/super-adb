@@ -114,7 +114,7 @@ QToolButton[active="true"] {
 }
 
 QToolButton#rail-system, QToolButton#rail-apps, QToolButton#rail-network,
-QToolButton#rail-settings, QToolButton#refreshDevices {
+QToolButton#rail-files, QToolButton#rail-settings, QToolButton#refreshDevices {
     padding: 0;
 }
 
@@ -169,8 +169,21 @@ QScrollArea#actionPageScroll {
     border: 0;
 }
 
+QScrollArea#filesPageScroll {
+    background-color: $bg;
+    border: 0;
+}
+
 QWidget#actionPageViewport, QWidget#actionPageContent {
     background-color: $bg;
+}
+
+QWidget#filesPageContent {
+    background-color: $bg;
+}
+
+QLabel#fileValidationError {
+    color: $danger_text;
 }
 
 QPlainTextEdit#logOutput {
