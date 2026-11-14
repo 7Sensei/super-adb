@@ -114,7 +114,7 @@ def test_check_devices_updates_device_state_and_streams_log() -> None:
 
     viewmodel.check_devices()
 
-    assert service.commands == [["adb", "devices"]]
+    assert service.commands == [["adb", "devices", "-l"]]
     assert viewmodel.devices.value == [
         Device("serial-1", "device"),
         Device("serial-2", "offline"),
@@ -162,7 +162,7 @@ def test_existing_actions_dispatch_their_original_adb_commands() -> None:
         action()
 
     assert [command[:3] for command in service.commands] == [
-        ["adb", "devices"],
+        ["adb", "devices", "-l"],
         ["adb", "-s", "serial-1"],
         ["adb", "-s", "serial-1"],
         ["adb", "-s", "serial-1"],
@@ -307,3 +307,27 @@ def test_log_line_emits_typed_log_entries() -> None:
     assert any(entry.kind == "command" for entry in entries)
     assert any(entry.kind == "output" for entry in entries)
     assert all(entry.kind in {"command", "output", "error", "info"} for entry in entries)
+
+
+def test_devices_long_output_parses_known_attributes_and_states() -> None:
+    output = """\
+* daemon started successfully
+List of devices attached
+serial-1 device product:panther model:Pixel_7_Pro transport_id:4
+serial-2 offline product:unknown model:Test_Device transport_id:5 extra:ignored
+serial-3 unauthorized
+serial-4 no permissions (user is not in the plugdev group)
+serial-5 device
+malformed-row
+
+"""
+
+    devices = MainViewModel._parse_devices(output)
+
+    assert devices == [
+        Device("serial-1", "device", "Pixel 7 Pro", "panther", 4),
+        Device("serial-2", "offline", "Test Device", "unknown", 5),
+        Device("serial-3", "unauthorized"),
+        Device("serial-4", "no permissions"),
+        Device("serial-5", "device"),
+    ]

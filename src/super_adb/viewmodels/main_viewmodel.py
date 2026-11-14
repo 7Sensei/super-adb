@@ -39,7 +39,7 @@ class MainViewModel:
         self._poll_in_flight = False
 
     def check_devices(self) -> None:
-        self._run_command(["adb", "devices"], update_devices=True)
+        self._run_command(["adb", "devices", "-l"], update_devices=True)
 
     def select_device(self, serial: str | None) -> None:
         candidate = next((device for device in self.devices.value if device.serial == serial), None)
@@ -186,7 +186,7 @@ class MainViewModel:
         return self._adb_service.execute(command, on_line)
 
     def _fetch_devices(self) -> list[Device]:
-        output = self._adb_service.execute(["adb", "devices"], lambda line: None)
+        output = self._adb_service.execute(["adb", "devices", "-l"], lambda line: None)
         return self._parse_devices(output)
 
     def _finish(
@@ -276,8 +276,37 @@ class MainViewModel:
         devices = []
         for line in output.splitlines():
             fields = line.split()
-            if len(fields) >= 2 and fields[1] in valid_states:
-                devices.append(Device(serial=fields[0], state=fields[1]))
+            if len(fields) < 2:
+                continue
+            if fields[1] == "no" and len(fields) > 2 and fields[2] == "permissions":
+                state = "no permissions"
+                attributes = fields[3:]
+            elif fields[1] in valid_states:
+                state = fields[1]
+                attributes = fields[2:]
+            else:
+                continue
+
+            values = {}
+            for field in attributes:
+                key, separator, value = field.partition(":")
+                if separator and key in {"model", "product", "transport_id"}:
+                    values[key] = value
+            model = values.get("model")
+            transport_id = values.get("transport_id")
+            devices.append(
+                Device(
+                    serial=fields[0],
+                    state=state,
+                    model=model.replace("_", " ") if model else None,
+                    product=values.get("product"),
+                    transport_id=(
+                        int(transport_id)
+                        if transport_id is not None and transport_id.isdigit()
+                        else None
+                    ),
+                )
+            )
         return devices
 
     def _emit_log(self, text: str, kind: LogKind) -> None:
