@@ -135,7 +135,7 @@ class MainWindow(QMainWindow):
         body.addWidget(self._device_panel)
         root_layout.addLayout(body, 1)
 
-        self._status_bar = StatusBar(central)
+        self._status_bar = StatusBar(central, self._viewmodel.cancel_operation)
         root_layout.addWidget(self._status_bar)
 
     def _build_top_bar(self) -> QFrame:
@@ -238,12 +238,14 @@ class MainWindow(QMainWindow):
                 self._viewmodel.devices.subscribe(self._update_device_count),
                 self._viewmodel.status.subscribe(self._status_bar.set_status),
                 self._viewmodel.is_busy.subscribe(self._update_busy),
+                self._viewmodel.can_cancel.subscribe(self._status_bar.set_can_cancel),
                 self._viewmodel.log_line.connect(self._log_panel.append_entry),
             ]
         )
         self._update_device_count(self._viewmodel.devices.value)
         self._status_bar.set_status(self._viewmodel.status.value)
         self._update_busy(self._viewmodel.is_busy.value)
+        self._status_bar.set_can_cancel(self._viewmodel.can_cancel.value)
 
     def _install_shortcuts(self) -> None:
         for index, page in enumerate(_PAGE_ORDER, start=1):

@@ -332,20 +332,52 @@ QLabel#batteryLevel {
     font-size: 9pt;
 }
 
-QLabel#busyPill {
+QFrame#busyPill {
     background-color: $surface;
     border: 1px solid $border;
     border-radius: 8px;
+}
+
+QLabel#busyLabel {
     color: $muted;
-    padding: 4px 8px;
     font-size: 8pt;
     font-weight: bold;
 }
 
-QLabel#busyPill[active="true"] {
+QFrame#busyPill[active="true"] {
     background-color: $accent;
     border-color: $accent;
+}
+
+QFrame#busyPill[active="true"] QLabel#busyLabel {
     color: $accent_text;
+}
+
+QPushButton#cancelOperation {
+    background-color: transparent;
+    border: 1px solid $border;
+    border-radius: 6px;
+    color: $muted;
+    font-size: 8pt;
+    font-weight: bold;
+    padding: 2px 6px;
+}
+
+QFrame#busyPill[active="true"] QPushButton#cancelOperation {
+    border-color: $accent_text;
+    color: $accent_text;
+}
+
+QPushButton#cancelOperation:hover {
+    background-color: $raised;
+    border-color: $raised;
+    color: $text;
+}
+
+QFrame#busyPill[active="true"] QPushButton#cancelOperation:hover {
+    background-color: $raised;
+    border-color: $raised;
+    color: $text;
 }
 
 QLabel#elapsedTime, QLabel#deviceCount, QLabel#statusMessage {

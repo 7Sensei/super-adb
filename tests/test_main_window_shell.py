@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from super_adb.models.app_settings import AppSettings
 from super_adb.models.device import Device
 from super_adb.models.device_info import DeviceInfo
+from super_adb.services.cancel_token import CancelToken
 from super_adb.services.errors import AdbNotFoundError
 from super_adb.services.settings_store import JsonSettingsStore, SettingsStore
 from super_adb.ui import main_window as main_window_module
@@ -490,6 +491,17 @@ def test_native_font_change_rerenders_application_widgets(
         captures["item popup combobox"] = (QFontInfo(popup.font()), popup.grab().toImage())
         selector.hidePopup()
         qapp.processEvents()
+
+        for label, dialog_type, size in (
+            ("PairDialog", PairDialog, (560, 380)),
+            ("InstallDialog", InstallDialog, (600, 560)),
+        ):
+            dialog = dialog_type(window)
+            dialog.resize(*size)
+            dialog.show()
+            qapp.processEvents()
+            captures[label] = (QFontInfo(dialog.font()), dialog.grab().toImage())
+            dialog.close()
         return captures
 
     window._apply_font("Segoe UI")
@@ -960,7 +972,7 @@ def test_page_actions_preserve_install_uninstall_and_wireless_flows(
         ["adb", "-s", "serial-1", "uninstall", "com.example.sample"],
         ["adb", "connect", "192.0.2.1:5555"],
     ]
-    assert     f"Menjalankan: adb -s serial-1 install {apk_path}" in (
+    assert f"Menjalankan: adb -s serial-1 install {apk_path}" in (
         window._log_panel.output.toPlainText()
     )
 
@@ -999,6 +1011,53 @@ def test_device_panel_shows_available_details_and_connection_state(
     window._viewmodel.select_device(None)
     assert panel.state_badge.text() == "TIDAK ADA DEVICE"
     assert panel.mockup.device_state == "none"
+
+
+def test_device_chip_shows_model_short_serial_and_full_tooltip(
+    qtbot,
+    qapp: QApplication,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    serial = "serial-123456789"
+
+    window._viewmodel._update_devices(
+        [Device(serial, "device", model="Pixel 8")]
+    )
+
+    selector = window._device_chips.selector
+    assert selector.itemText(0) == "Pixel 8  ·  serial-12…  ·  Siap"
+    assert selector.itemData(0, Qt.ItemDataRole.ToolTipRole) == (
+        "Pixel 8  ·  serial-123456789  ·  device"
+    )
+
+
+def test_cancel_button_visibility_callback_and_busy_pill_width(
+    qtbot,
+    qapp: QApplication,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.wait(20)
+    status_bar = window._status_bar
+    pill_width = status_bar.busy_pill.width()
+
+    window._viewmodel.is_busy.value = True
+    assert status_bar.cancel_button.isHidden()
+    assert status_bar.busy_pill.width() == pill_width
+
+    token = CancelToken()
+    window._viewmodel._active_cancel_token = token
+    window._viewmodel.can_cancel.value = True
+    assert not status_bar.cancel_button.isHidden()
+    qtbot.mouseClick(status_bar.cancel_button, Qt.MouseButton.LeftButton)
+    assert token.cancelled is True
+    assert status_bar.busy_pill.width() == pill_width
+
+    window._viewmodel.can_cancel.value = False
+    assert status_bar.cancel_button.isHidden()
+    window._viewmodel.is_busy.value = False
 
 
 def test_device_panel_fits_1080p_without_scroll(qtbot, qapp: QApplication) -> None:
