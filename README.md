@@ -9,9 +9,14 @@ terhubung dan menjalankan tindakan ADB umum dari satu tempat.
 
 - **Sistem:** lihat informasi perangkat, detail perangkat, baterai, dan kontrol
   reboot.
-- **Aplikasi:** tampilkan daftar aplikasi serta pasang atau hapus APK/aplikasi.
+- **Aplikasi:** tampilkan package sistem atau terinstal serta pasang atau hapus
+  APK/aplikasi.
+- **Berkas:** kirim berkas atau folder ke perangkat, atau ambil berkas dari
+  perangkat ke komputer.
 - **Jaringan:** aktifkan ADB melalui TCP/IP, hubungkan perangkat lewat alamat IP,
   dan putuskan koneksi.
+- **Logcat:** pantau log perangkat, jeda stream, filter hasil, ambil log terbaru,
+  bersihkan buffer, dan ekspor baris yang terlihat.
 - **Tampilan:** pilih tema terang, gelap, atau mengikuti sistem; cari dan pilih
   font aplikasi.
 - **Pemantauan:** lihat status perintah dan keluaran ADB pada panel log.

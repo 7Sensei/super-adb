@@ -39,6 +39,7 @@ def main() -> int:
         theme_manager,
         dispatcher,
         window_settings,
+        logcat_viewmodel=logcat_viewmodel,
     )
     window.show()
     return application.exec()

@@ -28,6 +28,12 @@ QFrame#actionCard, QFrame#settingsCard, QFrame#logPanel {
     border-radius: 14px;
 }
 
+QFrame#modeSidebar, QFrame#modePlaceholder {
+    background-color: $surface;
+    border: 1px solid $border;
+    border-radius: 14px;
+}
+
 QScrollArea#devicePanelScroll {
     background-color: $surface;
     border: 0;
@@ -108,13 +114,40 @@ QToolButton#brandMark {
     padding: 0;
 }
 
+QLabel#modeSidebarTitle, QLabel#modePlaceholderMessage {
+    color: $muted;
+}
+
+QLabel#modeSidebarTitle {
+    font-size: 8pt;
+    font-weight: bold;
+    padding: 2px 8px;
+}
+
+QLabel#modePlaceholderTitle {
+    font-size: 16pt;
+    font-weight: bold;
+}
+
+QToolButton#mode-adb, QToolButton#mode-shell,
+QToolButton#mode-recovery, QToolButton#mode-fastboot {
+    text-align: left;
+    padding: 8px 10px;
+}
+
+QToolButton#mode-adb[active="true"], QToolButton#mode-shell[active="true"],
+QToolButton#mode-recovery[active="true"], QToolButton#mode-fastboot[active="true"] {
+    color: $accent_text;
+}
+
 QToolButton[active="true"] {
     background-color: $accent;
     border-color: $accent;
 }
 
-QToolButton#rail-system, QToolButton#rail-apps, QToolButton#rail-network,
-QToolButton#rail-settings, QToolButton#refreshDevices {
+QToolButton#rail-system, QToolButton#rail-apps, QToolButton#rail-files,
+QToolButton#rail-logcat, QToolButton#rail-network, QToolButton#rail-settings,
+QToolButton#refreshDevices {
     padding: 0;
 }
 
@@ -130,24 +163,30 @@ QPushButton:disabled, QToolButton:disabled {
 }
 
 QPushButton[variant="primary"] {
-    background-color: $accent;
-    color: $accent_text;
-    border-color: $accent;
+    background-color: $surface;
+    color: $text;
+    border-color: $border;
 }
 
 QPushButton[variant="primary"]:disabled {
     background-color: $surface;
     color: $muted;
+    border-color: $border;
+}
+
+QPushButton[variant="primary"]:hover:enabled {
+    background-color: $accent;
+    color: $accent_text;
     border-color: $accent;
 }
 
 QPushButton[variant="danger"] {
     background-color: $surface;
-    color: $danger;
-    border-color: $danger;
+    color: $text;
+    border-color: $border;
 }
 
-QPushButton[variant="danger"]:hover {
+QPushButton[variant="danger"]:hover:enabled {
     background-color: $danger;
     color: $danger_fill_text;
     border-color: $danger;
@@ -169,8 +208,25 @@ QScrollArea#actionPageScroll {
     border: 0;
 }
 
+QScrollArea#filesPageScroll {
+    background-color: $bg;
+    border: 0;
+}
+
 QWidget#actionPageViewport, QWidget#actionPageContent {
     background-color: $bg;
+}
+
+QWidget#filesPageContent {
+    background-color: $bg;
+}
+
+QLabel#fileValidationError {
+    color: $danger_text;
+}
+
+QLabel#dialogValidationError {
+    color: $danger_text;
 }
 
 QPlainTextEdit#logOutput {
@@ -315,20 +371,52 @@ QLabel#batteryLevel {
     font-size: 9pt;
 }
 
-QLabel#busyPill {
+QFrame#busyPill {
     background-color: $surface;
     border: 1px solid $border;
     border-radius: 8px;
+}
+
+QLabel#busyLabel {
     color: $muted;
-    padding: 4px 8px;
     font-size: 8pt;
     font-weight: bold;
 }
 
-QLabel#busyPill[active="true"] {
+QFrame#busyPill[active="true"] {
     background-color: $accent;
     border-color: $accent;
+}
+
+QFrame#busyPill[active="true"] QLabel#busyLabel {
     color: $accent_text;
+}
+
+QPushButton#cancelOperation {
+    background-color: transparent;
+    border: 1px solid $border;
+    border-radius: 6px;
+    color: $muted;
+    font-size: 8pt;
+    font-weight: bold;
+    padding: 2px 6px;
+}
+
+QFrame#busyPill[active="true"] QPushButton#cancelOperation {
+    border-color: $accent_text;
+    color: $accent_text;
+}
+
+QPushButton#cancelOperation:hover {
+    background-color: $raised;
+    border-color: $raised;
+    color: $text;
+}
+
+QFrame#busyPill[active="true"] QPushButton#cancelOperation:hover {
+    background-color: $raised;
+    border-color: $raised;
+    color: $text;
 }
 
 QLabel#elapsedTime, QLabel#deviceCount, QLabel#statusMessage {
@@ -346,4 +434,48 @@ QSplitter::handle:horizontal {
 
 QSplitter::handle:horizontal:hover {
     background-color: $muted;
+}
+
+QTableView#logcatTable {
+    background-color: $surface;
+    border: 1px solid $border;
+    border-radius: 10px;
+    gridline-color: transparent;
+    selection-background-color: $raised;
+    selection-color: $text;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 9pt;
+}
+
+QTableView#logcatTable::item {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    padding: 2px 6px;
+    border: none;
+}
+
+QTableView#logcatTable::item:selected {
+    background-color: $raised;
+    color: $text;
+}
+
+QHeaderView#logcatHeader::section {
+    background-color: $surface;
+    color: $muted;
+    border: none;
+    border-bottom: 1px solid $border;
+    padding: 4px 6px;
+    font-weight: bold;
+    font-size: 9pt;
+}
+
+QFrame#logcatToolbar, QFrame#logcatFilterBar {
+    background-color: $surface;
+    border: 1px solid $border;
+    border-radius: 12px;
+}
+
+QLabel#logcatStatus {
+    color: $muted;
+    font-size: 9pt;
+    padding: 2px 4px;
 }

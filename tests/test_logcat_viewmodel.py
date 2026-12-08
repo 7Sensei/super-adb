@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import Future
+from concurrent.futures import Executor, Future
 from pathlib import Path
 
 import pytest
@@ -19,14 +19,17 @@ class ImmediateDispatcher:
         callback()
 
 
-class SyncExecutor:
+class SyncExecutor(Executor):
     def submit(self, fn, /, *args, **kwargs) -> Future:
-        future = Future()
+        future: Future = Future()
         try:
             future.set_result(fn(*args, **kwargs))
         except Exception as error:
             future.set_exception(error)
         return future
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        pass
 
 
 class FakeStreamHandle:
@@ -93,6 +96,12 @@ class FakeAdbService:
 
     def get_device_info(self, serial: str) -> DeviceInfo:
         return DeviceInfo(serial=serial, state="device")
+
+    def kill_server(self, on_line: Callable[[str], None]) -> str:
+        return self.execute(["adb", "kill-server"], on_line)
+
+    def start_server(self, on_line: Callable[[str], None]) -> str:
+        return self.execute(["adb", "start-server"], on_line)
 
     def close(self) -> None:
         pass

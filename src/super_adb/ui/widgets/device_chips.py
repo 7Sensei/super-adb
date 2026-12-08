@@ -1,6 +1,6 @@
 from collections.abc import Callable
 
-from PySide6.QtCore import QSignalBlocker
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QWidget
 
 from super_adb.models.device import Device
@@ -31,6 +31,7 @@ class DeviceChips(QWidget):
         self.selector = QComboBox(self)
         self.selector.setObjectName("deviceSelector")
         self.selector.setMinimumWidth(230)
+        self.selector.setPlaceholderText("Pilih perangkat")
         self.selector.activated.connect(self._selection_changed)
         layout.addWidget(self.selector)
 
@@ -56,13 +57,29 @@ class DeviceChips(QWidget):
             self.selector.setEnabled(True)
             for device in devices:
                 status = "Siap" if device.state == "device" else device.state
-                self.selector.addItem(f"{device.serial}  ·  {status}", device.serial)
+                serial = self._short_serial(device.serial)
+                label = (
+                    f"{device.model}  ·  {serial}  ·  {status}"
+                    if device.model
+                    else f"{device.serial}  ·  {status}"
+                )
+                self.selector.addItem(label, device.serial)
+                tooltip = (
+                    f"{device.model}  ·  {device.serial}  ·  {device.state}"
+                    if device.model
+                    else f"{device.serial}  ·  {device.state}"
+                )
+                self.selector.setItemData(
+                    self.selector.count() - 1,
+                    tooltip,
+                    Qt.ItemDataRole.ToolTipRole,
+                )
         del blocker
         self.select_serial(self._selected_serial.value)
 
     def select_serial(self, serial: str | None) -> None:
         if serial is None:
-            self.selector.setCurrentIndex(0)
+            self.selector.setCurrentIndex(0 if not self._devices.value else -1)
             return
         index = self.selector.findData(serial)
         if index >= 0:
@@ -71,3 +88,7 @@ class DeviceChips(QWidget):
     def _selection_changed(self, index: int) -> None:
         serial = self.selector.itemData(index)
         self._select_device(serial if isinstance(serial, str) else None)
+
+    @staticmethod
+    def _short_serial(serial: str) -> str:
+        return f"{serial[:9]}…" if len(serial) > 12 else serial

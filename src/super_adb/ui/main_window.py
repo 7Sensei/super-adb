@@ -20,8 +20,12 @@ from PySide6.QtWidgets import (
 
 from super_adb.models.app_settings import ThemeMode
 from super_adb.models.device import Device
+from super_adb.models.log_entry import LogEntry
+from super_adb.services.logcat_service import SubprocessLogcatService
 from super_adb.ui.icons import load_icon
 from super_adb.ui.pages.apps import AppsPage
+from super_adb.ui.pages.files import FilesPage
+from super_adb.ui.pages.logcat import LogcatPage
 from super_adb.ui.pages.network import NetworkPage
 from super_adb.ui.pages.settings import SettingsPage
 from super_adb.ui.pages.system import SystemPage
@@ -32,15 +36,25 @@ from super_adb.ui.widgets.device_chips import DeviceChips
 from super_adb.ui.widgets.device_panel import DevicePanel
 from super_adb.ui.widgets.icon_rail import IconRail
 from super_adb.ui.widgets.log_panel import LogPanel
+from super_adb.ui.widgets.mode_sidebar import ModeSidebar
 from super_adb.ui.widgets.status_bar import StatusBar
+from super_adb.viewmodels.logcat_viewmodel import LogcatViewModel
 from super_adb.viewmodels.main_viewmodel import MainViewModel
 from super_adb.viewmodels.settings_viewmodel import SettingsViewModel
 
 _PAGE_DETAILS = {
     "system": ("Sistem", "Informasi dan kontrol perangkat Android"),
     "apps": ("Aplikasi", "Kelola aplikasi yang terpasang pada perangkat"),
+    "files": ("Berkas", "Kirim berkas ke perangkat atau ambil berkas dari perangkat"),
+    "logcat": ("Logcat", "Pantau log sistem Android secara langsung"),
     "network": ("Jaringan", "Hubungkan perangkat melalui ADB over TCP/IP"),
     "settings": ("Pengaturan", "Preferensi tampilan aplikasi"),
+}
+_PAGE_ORDER = ("system", "apps", "files", "logcat", "network", "settings")
+_MODE_DETAILS = {
+    "shell": ("Shell", "Fitur Shell belum tersedia."),
+    "recovery": ("Recovery", "Fitur Recovery belum tersedia."),
+    "fastboot": ("Fastboot", "Fitur Fastboot belum tersedia."),
 }
 
 
@@ -53,6 +67,7 @@ class MainWindow(QMainWindow):
         dispatcher: QtDispatcher,
         window_settings: QSettings | None = None,
         parent: QWidget | None = None,
+        logcat_viewmodel: LogcatViewModel | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Super-ADB")
@@ -67,9 +82,16 @@ class MainWindow(QMainWindow):
         self._settings_viewmodel = settings_viewmodel
         self._theme_manager = theme_manager
         self._dispatcher = dispatcher
+        self._logcat_viewmodel = logcat_viewmodel or LogcatViewModel(
+            SubprocessLogcatService(),
+            viewmodel.selected_serial,
+            dispatcher,
+            viewmodel.lifecycle_event,
+        )
         self._unsubscribers: list[Callable[[], None]] = []
         self._is_closing = False
         self._restore_splitter_on_show = True
+        self._pre_logcat_splitter_sizes: list[int] | None = None
         self._elapsed = QElapsedTimer()
 
         self._settings_viewmodel.bind_theme_applier(self._theme_manager.apply)
@@ -125,6 +147,9 @@ class MainWindow(QMainWindow):
         body.setSpacing(12)
         self._icon_rail = IconRail(self._theme_manager, central)
         body.addWidget(self._icon_rail)
+        self._mode_sidebar = ModeSidebar(self._theme_manager, central)
+        self._mode_sidebar.hide()
+        body.addWidget(self._mode_sidebar)
 
         center = self._build_center_content(central)
         body.addWidget(center, 1)
@@ -132,7 +157,7 @@ class MainWindow(QMainWindow):
         body.addWidget(self._device_panel)
         root_layout.addLayout(body, 1)
 
-        self._status_bar = StatusBar(central)
+        self._status_bar = StatusBar(central, self._viewmodel.cancel_operation)
         root_layout.addWidget(self._status_bar)
 
     def _build_top_bar(self) -> QFrame:
@@ -199,8 +224,17 @@ class MainWindow(QMainWindow):
         splitter.setChildrenCollapsible(False)
         self._page_stack = QStackedWidget(splitter)
         self._page_stack.setObjectName("pageStack")
-        self._page_stack.addWidget(SystemPage(self._viewmodel, self._theme_manager))
+        self._system_page = SystemPage(self._viewmodel, self._theme_manager)
+        self._page_stack.addWidget(self._system_page)
         self._page_stack.addWidget(AppsPage(self._viewmodel, self._theme_manager))
+        self._files_page = FilesPage(self._viewmodel, self._page_stack)
+        self._page_stack.addWidget(self._files_page)
+        self._logcat_page = LogcatPage(
+            self._logcat_viewmodel,
+            self._theme_manager,
+            can_run_device_commands=self._viewmodel.can_run_device_commands,
+        )
+        self._page_stack.addWidget(self._logcat_page)
         self._page_stack.addWidget(NetworkPage(self._viewmodel, self._theme_manager))
         self._settings_page = SettingsPage(
             self._settings_viewmodel,
@@ -208,6 +242,11 @@ class MainWindow(QMainWindow):
             self._apply_font,
         )
         self._page_stack.addWidget(self._settings_page)
+        self._mode_placeholder_indexes: dict[str, int] = {}
+        for mode in _MODE_DETAILS:
+            self._mode_placeholder_indexes[mode] = self._page_stack.addWidget(
+                self._build_mode_placeholder(mode)
+            )
         self._log_panel = LogPanel(splitter)
         splitter.addWidget(self._page_stack)
         splitter.addWidget(self._log_panel)
@@ -225,6 +264,8 @@ class MainWindow(QMainWindow):
 
     def _connect_viewmodels(self) -> None:
         self._icon_rail.pageRequested.connect(self._set_page)
+        self._icon_rail.menuToggled.connect(self._mode_sidebar.setVisible)
+        self._mode_sidebar.modeRequested.connect(self._set_mode)
         self._theme_manager.themeChanged.connect(self._refresh_top_bar_icons)
         self._theme_manager.themeChanged.connect(self._apply_title_bar_theme)
         self._unsubscribers.extend(
@@ -232,16 +273,22 @@ class MainWindow(QMainWindow):
                 self._viewmodel.devices.subscribe(self._update_device_count),
                 self._viewmodel.status.subscribe(self._status_bar.set_status),
                 self._viewmodel.is_busy.subscribe(self._update_busy),
+                self._viewmodel.can_cancel.subscribe(self._status_bar.set_can_cancel),
                 self._viewmodel.log_line.connect(self._log_panel.append_entry),
+                self._logcat_viewmodel.command_log.connect(
+                    lambda message: self._log_panel.append_entry(
+                        LogEntry(kind="command", text=message)
+                    )
+                ),
             ]
         )
         self._update_device_count(self._viewmodel.devices.value)
         self._status_bar.set_status(self._viewmodel.status.value)
         self._update_busy(self._viewmodel.is_busy.value)
+        self._status_bar.set_can_cancel(self._viewmodel.can_cancel.value)
 
     def _install_shortcuts(self) -> None:
-        pages = ("system", "apps", "network", "settings")
-        for index, page in enumerate(pages, start=1):
+        for index, page in enumerate(_PAGE_ORDER, start=1):
             shortcut = QShortcut(QKeySequence(f"Ctrl+{index}"), self)
             shortcut.activated.connect(lambda page=page: self._set_page(page))
         refresh = QShortcut(QKeySequence("F5"), self)
@@ -250,13 +297,86 @@ class MainWindow(QMainWindow):
         clear_log.activated.connect(self._log_panel.clear)
 
     def _set_page(self, page: str) -> None:
-        pages = ("system", "apps", "network", "settings")
-        index = pages.index(page)
+        previous_page = (
+            _PAGE_ORDER[self._page_stack.currentIndex()]
+            if hasattr(self, "_page_stack")
+            and 0 <= self._page_stack.currentIndex() < len(_PAGE_ORDER)
+            else None
+        )
+        index = _PAGE_ORDER.index(page)
         self._page_stack.setCurrentIndex(index)
+        self._last_adb_page = page
         self._icon_rail.set_current_page(page)
+        self._icon_rail.set_page_navigation_enabled(True)
+        self._icon_rail.set_menu_open(False)
+        self._mode_sidebar.set_current_mode("adb")
+        self._mode_sidebar.hide()
         title, description = _PAGE_DETAILS[page]
         self._page_title.setText(title)
         self._page_description.setText(description)
+
+        if page == "logcat" and previous_page != "logcat":
+            current_sizes = self._content_splitter.sizes()
+            if len(current_sizes) == 2 and current_sizes[1] > 0:
+                self._pre_logcat_splitter_sizes = current_sizes
+            self._content_splitter.setCollapsible(1, True)
+            total = (
+                sum(current_sizes)
+                if sum(current_sizes) > 0
+                else self._content_splitter.height()
+            )
+            self._content_splitter.setSizes([total, 0])
+        elif previous_page == "logcat" and page != "logcat":
+            if self._pre_logcat_splitter_sizes is not None:
+                self._content_splitter.setSizes(self._pre_logcat_splitter_sizes)
+                self._pre_logcat_splitter_sizes = None
+            self._content_splitter.setCollapsible(1, False)
+
+    def _set_mode(self, mode: str) -> None:
+        if mode == "adb":
+            self._mode_sidebar.set_current_mode(mode)
+            self._set_page(getattr(self, "_last_adb_page", "system"))
+            return
+        if mode not in self._mode_placeholder_indexes:
+            raise ValueError(f"Mode tidak dikenal: {mode!r}")
+
+        current_index = self._page_stack.currentIndex()
+        if 0 <= current_index < len(_PAGE_ORDER):
+            current_page = _PAGE_ORDER[current_index]
+            if current_page == "logcat":
+                self._set_page("system")
+            else:
+                self._last_adb_page = current_page
+
+        self._mode_sidebar.set_current_mode(mode)
+        self._mode_sidebar.hide()
+        self._icon_rail.set_menu_open(False)
+        self._icon_rail.set_page_navigation_enabled(False)
+        self._page_stack.setCurrentIndex(self._mode_placeholder_indexes[mode])
+        title, description = _MODE_DETAILS[mode]
+        self._page_title.setText(title)
+        self._page_description.setText(description)
+
+    @staticmethod
+    def _build_mode_placeholder(mode: str) -> QWidget:
+        title, description = _MODE_DETAILS[mode]
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addStretch(1)
+
+        card = QFrame(page)
+        card.setObjectName("modePlaceholder")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(24, 20, 24, 20)
+        heading = QLabel(title, card)
+        heading.setObjectName("modePlaceholderTitle")
+        message = QLabel(description, card)
+        message.setObjectName("modePlaceholderMessage")
+        card_layout.addWidget(heading)
+        card_layout.addWidget(message)
+        layout.addWidget(card, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addStretch(1)
+        return page
 
     def _toggle_theme(self) -> None:
         mode: ThemeMode = (
@@ -351,9 +471,14 @@ class MainWindow(QMainWindow):
         self._is_closing = True
         if self._window_settings is not None:
             self._window_settings.setValue("window/geometry", self.saveGeometry())
+            sizes_to_save = (
+                self._pre_logcat_splitter_sizes
+                if self._pre_logcat_splitter_sizes is not None
+                else self._content_splitter.sizes()
+            )
             self._window_settings.setValue(
                 "window/content-splitter-sizes",
-                self._content_splitter.sizes(),
+                sizes_to_save,
             )
             self._window_settings.sync()
         self._poll_timer.stop()
@@ -361,10 +486,17 @@ class MainWindow(QMainWindow):
         self._elapsed_timer.stop()
         self._device_chips.dispose()
         self._device_panel.dispose()
+        self._system_page.dispose()
+        self._files_page.dispose()
+        self._logcat_page.dispose()
         self._settings_page.dispose()
         for unsubscribe in self._unsubscribers:
             unsubscribe()
         self._unsubscribers.clear()
+        try:
+            self._logcat_viewmodel.close()
+        except Exception:
+            pass
         try:
             self._viewmodel.close()
         finally:

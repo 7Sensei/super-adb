@@ -43,6 +43,7 @@ class LogcatViewModel:
         self.visible_count = Observable(0)
         self.batch_appended: Signal[list[LogcatEntry]] = Signal()
         self.reset: Signal[None] = Signal()
+        self.command_log: Signal[str] = Signal()
 
         self._entries: deque[LogcatEntry] = deque()
         self._visible: deque[LogcatEntry] = deque()
@@ -85,6 +86,7 @@ class LogcatViewModel:
         self._parser.reset_context()
         self.running.value = True
         self.status.value = "Memulai logcat"
+        self.command_log.emit(f"> Menjalankan: adb -s {serial} logcat -v threadtime")
 
         def on_batch(lines: list[str]) -> None:
             self._dispatcher.post(lambda: self._receive_batch(generation, lines))
@@ -125,6 +127,7 @@ class LogcatViewModel:
             self.status.value = "Pilih perangkat ADB terlebih dahulu."
             return
         self.status.value = "Menghapus buffer logcat perangkat"
+        self.command_log.emit(f"> Menjalankan: adb -s {serial} logcat -c")
         future = self._executor.submit(self._service.clear_buffer, serial)
         future.add_done_callback(
             lambda completed: self._dispatcher.post(
@@ -138,6 +141,7 @@ class LogcatViewModel:
             self.status.value = "Pilih perangkat ADB terlebih dahulu."
             return
         self.status.value = "Mengambil logcat terbaru"
+        self.command_log.emit(f"> Menjalankan: adb -s {serial} logcat -d -v threadtime -t {count}")
         future = self._executor.submit(self._service.dump, serial, count)
         future.add_done_callback(
             lambda completed: self._dispatcher.post(

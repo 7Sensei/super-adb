@@ -39,6 +39,7 @@ class ActionCard(QFrame):
         self._icon_name = icon_name
         self._theme_manager = theme_manager
         self._variant = variant
+        self.action_id = action_id
         self._title_text = title
         self._description_text = description
 
@@ -71,7 +72,7 @@ class ActionCard(QFrame):
         details.addWidget(self._description)
         layout.addLayout(details, 1)
 
-        self.button = QPushButton("Jalankan", self)
+        self.button: QPushButton | None = QPushButton("Jalankan", self)
         self.button.setObjectName(f"action-{action_id}")
         self.button.setProperty("variant", variant)
         self.button.style().unpolish(self.button)
@@ -81,6 +82,22 @@ class ActionCard(QFrame):
 
         theme_manager.themeChanged.connect(self._set_icon)
         self._set_icon(theme_manager.tokens)
+
+    def replace_action_button(self, widget: QWidget) -> None:
+        layout = self.layout()
+        if not isinstance(layout, QHBoxLayout):
+            raise RuntimeError("Layout kartu aksi tidak sesuai.")
+        button = self.button
+        if button is None:
+            raise RuntimeError("Kontrol aksi sudah diganti.")
+        index = layout.indexOf(button)
+        if index < 0:
+            raise RuntimeError("Tombol kartu aksi tidak ditemukan.")
+        layout.removeWidget(button)
+        button.setParent(None)
+        button.deleteLater()
+        self.button = None
+        layout.insertWidget(index, widget)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -101,9 +118,10 @@ class ActionCard(QFrame):
         if variant == self._variant:
             return
         self._variant = variant
-        self.button.setProperty("variant", variant)
-        self.button.style().unpolish(self.button)
-        self.button.style().polish(self.button)
+        if self.button is not None:
+            self.button.setProperty("variant", variant)
+            self.button.style().unpolish(self.button)
+            self.button.style().polish(self.button)
         self._set_icon(self._theme_manager.tokens)
 
     def _set_icon(self, tokens: ThemeTokens) -> None:

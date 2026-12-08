@@ -8,10 +8,13 @@ from super_adb.ui.theme.tokens import ThemeTokens
 
 class IconRail(QWidget):
     pageRequested = Signal(str)
+    menuToggled = Signal(bool)
 
     _PAGES = (
         ("system", "monitor.svg", "Sistem"),
         ("apps", "app-window.svg", "Aplikasi"),
+        ("files", "package.svg", "Berkas"),
+        ("logcat", "scroll-text.svg", "Logcat"),
         ("network", "wifi.svg", "Jaringan"),
     )
 
@@ -22,18 +25,22 @@ class IconRail(QWidget):
         self._theme_manager = theme_manager
         self._buttons: dict[str, QToolButton] = {}
         self._icon_names: dict[str, str] = {}
-        self._current_page = "system"
+        self._current_page: str | None = "system"
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 12, 8, 12)
         layout.setSpacing(8)
 
-        brand = QToolButton(self)
-        brand.setObjectName("brandMark")
-        brand.setText("SA")
-        brand.setToolTip("Super-ADB")
-        brand.setEnabled(False)
-        layout.addWidget(brand)
+        self.menu_button = QToolButton(self)
+        self.menu_button.setObjectName("brandMark")
+        self.menu_button.setToolTip("Buka menu mode")
+        self.menu_button.setAccessibleName("Buka menu mode")
+        self.menu_button.setFixedSize(48, 48)
+        self.menu_button.setCheckable(True)
+        self.menu_button.clicked.connect(
+            lambda checked: self.menuToggled.emit(checked)
+        )
+        layout.addWidget(self.menu_button)
         self._add_separator(layout)
 
         for page, icon_name, tooltip in self._PAGES:
@@ -54,11 +61,11 @@ class IconRail(QWidget):
         self.set_current_page(self._current_page)
 
     @property
-    def current_page(self) -> str:
+    def current_page(self) -> str | None:
         return self._current_page
 
-    def set_current_page(self, page: str) -> None:
-        if page not in self._buttons:
+    def set_current_page(self, page: str | None) -> None:
+        if page is not None and page not in self._buttons:
             raise ValueError(f"Halaman tidak dikenal: {page!r}")
         self._current_page = page
         for name, button in self._buttons.items():
@@ -67,6 +74,16 @@ class IconRail(QWidget):
             button.style().unpolish(button)
             button.style().polish(button)
         self._refresh_icons(self._theme_manager.tokens)
+
+    def set_page_navigation_enabled(self, enabled: bool) -> None:
+        for page, button in self._buttons.items():
+            if page != "settings":
+                button.setEnabled(enabled)
+        if not enabled:
+            self.set_current_page(None)
+
+    def set_menu_open(self, opened: bool) -> None:
+        self.menu_button.setChecked(opened)
 
     def _add_page_button(
         self,
@@ -87,9 +104,12 @@ class IconRail(QWidget):
 
     def _refresh_icons(self, tokens: ThemeTokens) -> None:
         for page, button in self._buttons.items():
-            color = tokens.accent_text if page == self._current_page else tokens.muted
+            color = (
+                tokens.accent_text if page == self._current_page else tokens.muted
+            )
             button.setIcon(load_icon(self._icon_names[page], color))
             button.setProperty("active", page == self._current_page)
+        self.menu_button.setIcon(load_icon("menu.svg", tokens.accent_text, size=22))
         self.update()
 
     @staticmethod
