@@ -7,8 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontInfo, QImage, QPalette
+from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontInfo, QImage, QPainter, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -19,12 +19,16 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QStyle,
+    QStyleOptionButton,
+    QToolButton,
     QWidget,
 )
 
 from super_adb.models.app_settings import AppSettings
 from super_adb.models.device import Device
 from super_adb.models.device_info import DeviceInfo
+from super_adb.models.log_entry import LogEntry
 from super_adb.services.cancel_token import CancelToken
 from super_adb.services.errors import AdbNotFoundError
 from super_adb.services.settings_store import JsonSettingsStore, SettingsStore
@@ -569,7 +573,7 @@ def test_main_window_builds_shell_and_navigation(qtbot, qapp: QApplication) -> N
 
     assert window.minimumWidth() == 1000
     assert window.minimumHeight() == 650
-    assert window.page_stack.count() == 6
+    assert window.page_stack.count() == 9
     assert window.page_stack.currentIndex() == 0
 
     window.activateWindow()
@@ -597,10 +601,59 @@ def test_main_window_builds_shell_and_navigation(qtbot, qapp: QApplication) -> N
     window._log_panel.append_text("clear me")
     qtbot.keyClick(window, Qt.Key.Key_L, modifier=Qt.KeyboardModifier.ControlModifier)
     assert window._log_panel.output.toPlainText() == ""
-
     commands_before_refresh = len(window._viewmodel._adb_service.commands)
     qtbot.keyClick(window, Qt.Key.Key_F5)
     assert len(window._viewmodel._adb_service.commands) == commands_before_refresh + 1
+
+
+def test_hamburger_opens_mode_sidebar_with_adb_and_placeholder_modes(
+    qtbot,
+    qapp: QApplication,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.wait(30)
+
+    assert window._mode_sidebar.isHidden()
+    assert window.icon_rail.menu_button.text() == ""
+    assert not window.icon_rail.menu_button.icon().isNull()
+
+    QTest.mouseClick(window.icon_rail.menu_button, Qt.MouseButton.LeftButton)
+    assert window._mode_sidebar.isVisible()
+
+    expected_modes = {
+        "adb": "ADB",
+        "shell": "Shell",
+        "recovery": "Recovery",
+        "fastboot": "Fastboot",
+    }
+    for mode, label in expected_modes.items():
+        button = window._mode_sidebar.findChild(QToolButton, f"mode-{mode}")
+        assert button is not None
+        assert button.text() == label
+        assert not button.icon().isNull()
+
+    for mode, index in (("shell", 6), ("recovery", 7), ("fastboot", 8)):
+        button = window._mode_sidebar.findChild(QToolButton, f"mode-{mode}")
+        assert button is not None
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert window._mode_sidebar.isHidden()
+        assert window._mode_sidebar.current_mode == mode
+        assert window.page_stack.currentIndex() == index
+        assert window._page_title.text() == expected_modes[mode]
+        assert "belum tersedia" in window._page_description.text()
+        assert not window.findChild(QToolButton, "rail-apps").isEnabled()
+        if mode != "fastboot":
+            QTest.mouseClick(window.icon_rail.menu_button, Qt.MouseButton.LeftButton)
+
+    QTest.mouseClick(window.icon_rail.menu_button, Qt.MouseButton.LeftButton)
+    adb_button = window._mode_sidebar.findChild(QToolButton, "mode-adb")
+    assert adb_button is not None
+    QTest.mouseClick(adb_button, Qt.MouseButton.LeftButton)
+    assert window._mode_sidebar.current_mode == "adb"
+    assert window.page_stack.currentIndex() == 0
+    assert window.findChild(QToolButton, "rail-apps").isEnabled()
 
 
 def test_pages_expose_all_existing_actions_and_settings(qtbot, qapp: QApplication) -> None:
@@ -631,7 +684,17 @@ def test_pages_expose_all_existing_actions_and_settings(qtbot, qapp: QApplicatio
     for index, expected in expected_actions:
         page = window.page_stack.widget(index)
         actual = {button.objectName() for button in page.findChildren(QPushButton)}
+        if index == 1:
+            expected = expected - {"action-list-apps"}
         assert actual == expected
+
+    apps_page = window.page_stack.widget(1)
+    package_type_selector = apps_page.findChild(QComboBox, "packageTypeSelector")
+    assert package_type_selector is not None
+    assert [
+        package_type_selector.itemText(index)
+        for index in range(package_type_selector.count())
+    ] == ["Pilih jenis package", "Package sistem", "Package terinstal"]
 
     files_page = window.page_stack.widget(2)
     assert files_page.findChild(QPushButton, "pushFiles") is not None
@@ -677,21 +740,148 @@ def test_files_page_controls_validate_inline_and_disable_without_device(
     assert "Path HP" in page.pull_error.text()
 
 
+def test_cancelled_pull_overwrite_clears_active_form(
+    qtbot,
+    qapp: QApplication,
+    monkeypatch,
+    tmp_path,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    page = window.page_stack.widget(2)
+    local_file = tmp_path / "existing.txt"
+    local_file.write_text("existing", encoding="utf-8")
+    page.pull_remote_path.setText("/sdcard/Download/existing.txt")
+    page.pull_local_folder.setText(str(tmp_path))
+    window._viewmodel._adb_service.commands.clear()
+    monkeypatch.setattr(
+        "super_adb.ui.pages.files.QMessageBox.question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.No,
+    )
+
+    page._pull_files()
+    window._viewmodel.log_line.emit(LogEntry(kind="error", text="Error: unrelated error"))
+
+    assert page._active_form is None
+    assert page.pull_error.isHidden()
+    assert window._viewmodel._adb_service.commands == []
+
+
 def test_action_buttons_set_primary_and_danger_variants(qtbot, qapp: QApplication) -> None:
     window = build_window(qapp)
     qtbot.addWidget(window)
 
-    hardware = window.findChild(QPushButton, "action-hardware")
+    system_primary_actions = (
+        "action-check-devices",
+        "action-basic-info",
+        "action-hardware",
+        "action-battery",
+        "action-reset-adb",
+        "action-adb-diagnostics",
+    )
+    for action_id in system_primary_actions:
+        button = window.findChild(QPushButton, action_id)
+        assert button is not None and button.property("variant") == "primary"
+
     reboot = window.findChild(QPushButton, "action-reboot")
     install = window.findChild(QPushButton, "action-install-apk")
     uninstall = window.findChild(QPushButton, "action-uninstall-app")
     connect = window.findChild(QPushButton, "action-connect-wireless")
+    package_type_selector = window.findChild(QComboBox, "packageTypeSelector")
 
-    assert hardware is not None and hardware.property("variant") == "primary"
     assert reboot is not None and reboot.property("variant") == "danger"
     assert install is not None and install.property("variant") == "primary"
     assert uninstall is not None and uninstall.property("variant") == "danger"
     assert connect is not None and connect.property("variant") == "primary"
+    assert package_type_selector is not None
+
+
+def test_apps_package_type_dropdown_runs_selected_package_filter(
+    qtbot,
+    qapp: QApplication,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    window._viewmodel._update_devices([Device("serial-1", "device")])
+    selector = window.findChild(QComboBox, "packageTypeSelector")
+    assert selector is not None
+
+    selector.setCurrentIndex(selector.findData("system"))
+    assert window._viewmodel._adb_service.commands[-1] == [
+        "adb",
+        "-s",
+        "serial-1",
+        "shell",
+        "pm",
+        "list",
+        "packages",
+        "-s",
+    ]
+
+    selector.setCurrentIndex(selector.findData("installed"))
+    assert window._viewmodel._adb_service.commands[-1] == [
+        "adb",
+        "-s",
+        "serial-1",
+        "shell",
+        "pm",
+        "list",
+        "packages",
+        "-3",
+    ]
+
+
+@pytest.mark.parametrize("mode", ["dark", "light"])
+@pytest.mark.parametrize(
+    ("action_id", "variant", "idle_token", "active_token"),
+    [
+        ("action-check-devices", "primary", "surface", "accent"),
+        ("action-reboot", "danger", "surface", "danger"),
+    ],
+)
+def test_action_buttons_change_from_neutral_to_variant_color_on_hover(
+    qtbot,
+    qapp: QApplication,
+    mode: str,
+    action_id: str,
+    variant: str,
+    idle_token: str,
+    active_token: str,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+    window._theme_manager.apply(mode)
+    window.show()
+    qtbot.wait(50)
+
+    button = window.findChild(QPushButton, action_id)
+    assert button is not None
+    assert button.property("variant") == variant
+    tokens = window._theme_manager.tokens
+    point = QPoint(button.width() - 8, button.height() // 2)
+
+    def render_color(hovered: bool) -> QColor:
+        option = QStyleOptionButton()
+        option.initFrom(button)
+        option.rect = button.rect()
+        option.text = button.text()
+        option.state |= QStyle.StateFlag.State_Raised
+        if hovered:
+            option.state |= QStyle.StateFlag.State_MouseOver
+        else:
+            option.state &= ~QStyle.StateFlag.State_MouseOver
+        image = QImage(button.size(), QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        button.style().drawControl(QStyle.ControlElement.CE_PushButton, option, painter, button)
+        painter.end()
+        return image.pixelColor(point)
+
+    color_before = render_color(False)
+    color_after = render_color(True)
+
+    assert color_before == QColor(getattr(tokens, idle_token))
+    assert color_after == QColor(getattr(tokens, active_token))
 
 
 def test_install_dialog_requires_apks_and_returns_selected_options(
@@ -1031,6 +1221,33 @@ def test_device_chip_shows_model_short_serial_and_full_tooltip(
     assert selector.itemData(0, Qt.ItemDataRole.ToolTipRole) == (
         "Pixel 8  ·  serial-123456789  ·  device"
     )
+
+
+def test_device_selector_shows_placeholder_without_active_selection(
+    qtbot,
+    qapp: QApplication,
+) -> None:
+    window = build_window(qapp)
+    qtbot.addWidget(window)
+
+    window._viewmodel.select_device(None)
+    window._viewmodel._update_devices(
+        [
+            Device("serial-1", "device"),
+            Device("serial-2", "device"),
+        ]
+    )
+
+    selector = window._device_chips.selector
+    assert window._viewmodel.selected_serial.value is None
+    assert window._viewmodel.can_run_device_commands.value is False
+    assert selector.currentIndex() == -1
+    assert selector.placeholderText() == "Pilih perangkat"
+
+    selector.activated.emit(1)
+
+    assert window._viewmodel.selected_serial.value == "serial-2"
+    assert selector.currentIndex() == 1
 
 
 def test_cancel_button_visibility_callback_and_busy_pill_width(

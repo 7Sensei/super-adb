@@ -19,7 +19,7 @@ class SystemPage(ActionPage):
                 "Perbarui daftar perangkat ADB yang terhubung.",
                 "refresh-cw.svg",
                 viewmodel.check_devices,
-                "default",
+                "primary",
             ),
             (
                 "basic-info",
@@ -27,7 +27,7 @@ class SystemPage(ActionPage):
                 "Tampilkan merek, model, dan nama produk.",
                 "smartphone.svg",
                 viewmodel.show_basic_info,
-                "default",
+                "primary",
             ),
             (
                 "hardware",
@@ -43,7 +43,7 @@ class SystemPage(ActionPage):
                 "Tampilkan informasi baterai perangkat.",
                 "battery-charging.svg",
                 viewmodel.show_battery_status,
-                "default",
+                "primary",
             ),
             (
                 "reboot",
@@ -59,7 +59,7 @@ class SystemPage(ActionPage):
                 "Mulai ulang server ADB dan muat ulang daftar perangkat.",
                 "refresh-cw.svg",
                 self._confirm_reset,
-                "default",
+                "primary",
             ),
             (
                 "adb-diagnostics",
@@ -67,7 +67,7 @@ class SystemPage(ActionPage):
                 "Tampilkan versi ADB dan status server di log.",
                 "activity.svg",
                 viewmodel.show_adb_diagnostics,
-                "default",
+                "primary",
             ),
         ]
         super().__init__(actions, theme_manager, parent)

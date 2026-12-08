@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
+from typing import Literal
 
 from super_adb.models.device import Device
 from super_adb.models.device_info import DeviceInfo
@@ -129,8 +130,13 @@ class MainViewModel:
         self.lifecycle_event.emit("reboot")
         self._run_command(["adb", "reboot"])
 
-    def list_apps(self) -> None:
-        self._run_command(["adb", "shell", "pm", "list", "packages"])
+    def list_apps(self, package_type: Literal["system", "installed", "all"] = "all") -> None:
+        command = ["adb", "shell", "pm", "list", "packages"]
+        if package_type == "system":
+            command.append("-s")
+        elif package_type == "installed":
+            command.append("-3")
+        self._run_command(command)
 
     def install_apk(self, file_path: str) -> None:
         if file_path and self._is_safe_argument(file_path, "Path APK"):

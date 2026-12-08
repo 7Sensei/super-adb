@@ -36,6 +36,7 @@ from super_adb.ui.widgets.device_chips import DeviceChips
 from super_adb.ui.widgets.device_panel import DevicePanel
 from super_adb.ui.widgets.icon_rail import IconRail
 from super_adb.ui.widgets.log_panel import LogPanel
+from super_adb.ui.widgets.mode_sidebar import ModeSidebar
 from super_adb.ui.widgets.status_bar import StatusBar
 from super_adb.viewmodels.logcat_viewmodel import LogcatViewModel
 from super_adb.viewmodels.main_viewmodel import MainViewModel
@@ -50,6 +51,11 @@ _PAGE_DETAILS = {
     "settings": ("Pengaturan", "Preferensi tampilan aplikasi"),
 }
 _PAGE_ORDER = ("system", "apps", "files", "logcat", "network", "settings")
+_MODE_DETAILS = {
+    "shell": ("Shell", "Fitur Shell belum tersedia."),
+    "recovery": ("Recovery", "Fitur Recovery belum tersedia."),
+    "fastboot": ("Fastboot", "Fitur Fastboot belum tersedia."),
+}
 
 
 class MainWindow(QMainWindow):
@@ -141,6 +147,9 @@ class MainWindow(QMainWindow):
         body.setSpacing(12)
         self._icon_rail = IconRail(self._theme_manager, central)
         body.addWidget(self._icon_rail)
+        self._mode_sidebar = ModeSidebar(self._theme_manager, central)
+        self._mode_sidebar.hide()
+        body.addWidget(self._mode_sidebar)
 
         center = self._build_center_content(central)
         body.addWidget(center, 1)
@@ -233,6 +242,11 @@ class MainWindow(QMainWindow):
             self._apply_font,
         )
         self._page_stack.addWidget(self._settings_page)
+        self._mode_placeholder_indexes: dict[str, int] = {}
+        for mode in _MODE_DETAILS:
+            self._mode_placeholder_indexes[mode] = self._page_stack.addWidget(
+                self._build_mode_placeholder(mode)
+            )
         self._log_panel = LogPanel(splitter)
         splitter.addWidget(self._page_stack)
         splitter.addWidget(self._log_panel)
@@ -250,6 +264,8 @@ class MainWindow(QMainWindow):
 
     def _connect_viewmodels(self) -> None:
         self._icon_rail.pageRequested.connect(self._set_page)
+        self._icon_rail.menuToggled.connect(self._mode_sidebar.setVisible)
+        self._mode_sidebar.modeRequested.connect(self._set_mode)
         self._theme_manager.themeChanged.connect(self._refresh_top_bar_icons)
         self._theme_manager.themeChanged.connect(self._apply_title_bar_theme)
         self._unsubscribers.extend(
@@ -283,12 +299,18 @@ class MainWindow(QMainWindow):
     def _set_page(self, page: str) -> None:
         previous_page = (
             _PAGE_ORDER[self._page_stack.currentIndex()]
-            if hasattr(self, "_page_stack") and self._page_stack.count() == len(_PAGE_ORDER)
+            if hasattr(self, "_page_stack")
+            and 0 <= self._page_stack.currentIndex() < len(_PAGE_ORDER)
             else None
         )
         index = _PAGE_ORDER.index(page)
         self._page_stack.setCurrentIndex(index)
+        self._last_adb_page = page
         self._icon_rail.set_current_page(page)
+        self._icon_rail.set_page_navigation_enabled(True)
+        self._icon_rail.set_menu_open(False)
+        self._mode_sidebar.set_current_mode("adb")
+        self._mode_sidebar.hide()
         title, description = _PAGE_DETAILS[page]
         self._page_title.setText(title)
         self._page_description.setText(description)
@@ -309,6 +331,52 @@ class MainWindow(QMainWindow):
                 self._content_splitter.setSizes(self._pre_logcat_splitter_sizes)
                 self._pre_logcat_splitter_sizes = None
             self._content_splitter.setCollapsible(1, False)
+
+    def _set_mode(self, mode: str) -> None:
+        if mode == "adb":
+            self._mode_sidebar.set_current_mode(mode)
+            self._set_page(getattr(self, "_last_adb_page", "system"))
+            return
+        if mode not in self._mode_placeholder_indexes:
+            raise ValueError(f"Mode tidak dikenal: {mode!r}")
+
+        current_index = self._page_stack.currentIndex()
+        if 0 <= current_index < len(_PAGE_ORDER):
+            current_page = _PAGE_ORDER[current_index]
+            if current_page == "logcat":
+                self._set_page("system")
+            else:
+                self._last_adb_page = current_page
+
+        self._mode_sidebar.set_current_mode(mode)
+        self._mode_sidebar.hide()
+        self._icon_rail.set_menu_open(False)
+        self._icon_rail.set_page_navigation_enabled(False)
+        self._page_stack.setCurrentIndex(self._mode_placeholder_indexes[mode])
+        title, description = _MODE_DETAILS[mode]
+        self._page_title.setText(title)
+        self._page_description.setText(description)
+
+    @staticmethod
+    def _build_mode_placeholder(mode: str) -> QWidget:
+        title, description = _MODE_DETAILS[mode]
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addStretch(1)
+
+        card = QFrame(page)
+        card.setObjectName("modePlaceholder")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(24, 20, 24, 20)
+        heading = QLabel(title, card)
+        heading.setObjectName("modePlaceholderTitle")
+        message = QLabel(description, card)
+        message.setObjectName("modePlaceholderMessage")
+        card_layout.addWidget(heading)
+        card_layout.addWidget(message)
+        layout.addWidget(card, alignment=Qt.AlignmentFlag.AlignHCenter)
+        layout.addStretch(1)
+        return page
 
     def _toggle_theme(self) -> None:
         mode: ThemeMode = (

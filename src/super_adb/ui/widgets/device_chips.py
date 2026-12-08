@@ -31,6 +31,7 @@ class DeviceChips(QWidget):
         self.selector = QComboBox(self)
         self.selector.setObjectName("deviceSelector")
         self.selector.setMinimumWidth(230)
+        self.selector.setPlaceholderText("Pilih perangkat")
         self.selector.activated.connect(self._selection_changed)
         layout.addWidget(self.selector)
 
@@ -78,7 +79,7 @@ class DeviceChips(QWidget):
 
     def select_serial(self, serial: str | None) -> None:
         if serial is None:
-            self.selector.setCurrentIndex(0)
+            self.selector.setCurrentIndex(0 if not self._devices.value else -1)
             return
         index = self.selector.findData(serial)
         if index >= 0:

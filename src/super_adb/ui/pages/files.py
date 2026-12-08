@@ -216,6 +216,7 @@ class FilesPage(QWidget):
                 QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
+                self._active_form = None
                 return
         self._viewmodel.pull(remote, local_folder)
         if not self._viewmodel.is_busy.value:

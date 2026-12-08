@@ -28,6 +28,12 @@ QFrame#actionCard, QFrame#settingsCard, QFrame#logPanel {
     border-radius: 14px;
 }
 
+QFrame#modeSidebar, QFrame#modePlaceholder {
+    background-color: $surface;
+    border: 1px solid $border;
+    border-radius: 14px;
+}
+
 QScrollArea#devicePanelScroll {
     background-color: $surface;
     border: 0;
@@ -108,6 +114,32 @@ QToolButton#brandMark {
     padding: 0;
 }
 
+QLabel#modeSidebarTitle, QLabel#modePlaceholderMessage {
+    color: $muted;
+}
+
+QLabel#modeSidebarTitle {
+    font-size: 8pt;
+    font-weight: bold;
+    padding: 2px 8px;
+}
+
+QLabel#modePlaceholderTitle {
+    font-size: 16pt;
+    font-weight: bold;
+}
+
+QToolButton#mode-adb, QToolButton#mode-shell,
+QToolButton#mode-recovery, QToolButton#mode-fastboot {
+    text-align: left;
+    padding: 8px 10px;
+}
+
+QToolButton#mode-adb[active="true"], QToolButton#mode-shell[active="true"],
+QToolButton#mode-recovery[active="true"], QToolButton#mode-fastboot[active="true"] {
+    color: $accent_text;
+}
+
 QToolButton[active="true"] {
     background-color: $accent;
     border-color: $accent;
@@ -131,24 +163,30 @@ QPushButton:disabled, QToolButton:disabled {
 }
 
 QPushButton[variant="primary"] {
-    background-color: $accent;
-    color: $accent_text;
-    border-color: $accent;
+    background-color: $surface;
+    color: $text;
+    border-color: $border;
 }
 
 QPushButton[variant="primary"]:disabled {
     background-color: $surface;
     color: $muted;
+    border-color: $border;
+}
+
+QPushButton[variant="primary"]:hover:enabled {
+    background-color: $accent;
+    color: $accent_text;
     border-color: $accent;
 }
 
 QPushButton[variant="danger"] {
     background-color: $surface;
-    color: $danger;
-    border-color: $danger;
+    color: $text;
+    border-color: $border;
 }
 
-QPushButton[variant="danger"]:hover {
+QPushButton[variant="danger"]:hover:enabled {
     background-color: $danger;
     color: $danger_fill_text;
     border-color: $danger;
